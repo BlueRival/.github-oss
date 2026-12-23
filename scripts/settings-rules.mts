@@ -146,12 +146,13 @@ export interface Plan {
 }
 
 /**
- * The jobs a pull request runs. A draft leaves macOS out: GitHub has few of those machines,
- * and a draft cannot be merged. Marking it ready runs everything.
+ * The jobs a pull request runs. A partial run leaves macOS out, because GitHub has few of those
+ * machines. A draft and a push by Dependabot get one. Neither can be merged as it is: marking a
+ * draft ready runs everything, and so does the version commit that the queue pushes.
  */
-export function planOf(settings: Settings, draft: boolean): Plan {
+export function planOf(settings: Settings, partial: boolean): Plan {
   const wanted = (places: readonly Place[]): readonly Place[] =>
-    draft ? places.filter(place => !isMac(place)) : places;
+    partial ? places.filter(place => !isMac(place)) : places;
   const plan = {
     test: wanted(settings.test.on).map(place =>
       cellOf('Test', settings.test.run, place),

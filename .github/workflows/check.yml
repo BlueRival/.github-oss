@@ -33,7 +33,7 @@ jobs:
         id: read
         env:
           TOOLS: ${{ steps.tools.outputs.scripts }}
-          DRAFT: ${{ github.event.pull_request.draft || false }}
+          PARTIAL: ${{ github.event.pull_request.draft || github.event.sender.login == 'dependabot[bot]' }}
         run: |
           node "$TOOLS/settings.mts" < .github/pipeline.json > "$RUNNER_TEMP/settings"
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/settings"

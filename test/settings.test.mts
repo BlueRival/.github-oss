@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 // Runs a script as a workflow does, and returns how it ended.
 function run(
@@ -27,7 +28,7 @@ describe('settings.mts', () => {
         test: { run: 'make test', on: [{}] },
         publish: ['github-release'],
       }),
-      { DRAFT: 'false' },
+      { PARTIAL: 'false' },
     );
 
     expect(ran.stderr).toBe('');
@@ -95,5 +96,27 @@ describe('passed.mts', () => {
     });
 
     expect(ran.status).toBe(0);
+  });
+
+  it.each([
+    ['true', ['Test']],
+    ['false', ['Test', 'Test (macOS arm64)']],
+  ])('with PARTIAL=%s runs %j', (partial, names) => {
+    const ran = run(
+      'settings.mts',
+      JSON.stringify({
+        version: 'VERSION',
+        check: ['make lint'],
+        test: { run: 'make test', on: [{}, { system: 'macos-arm64' }] },
+        publish: ['github-release'],
+      }),
+      { PARTIAL: partial },
+    );
+
+    const line = ran.stdout.split('\n').find(each => each.startsWith('test='));
+    const tests = z
+      .array(z.object({ name: z.string() }))
+      .parse(JSON.parse(line?.slice('test='.length) ?? ''));
+    expect(tests.map(({ name }) => name)).toStrictEqual(names);
   });
 });
