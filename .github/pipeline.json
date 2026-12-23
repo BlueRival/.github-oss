@@ -4,9 +4,17 @@
   "check": [
     "npm run format:check",
     "npm run typecheck",
-    "shellcheck scripts/*.sh rules/*.sh"
+    "shellcheck scripts/*.sh rules/*.sh",
+    "test \"$HOOK_BEFORE_CHECK\" = ran"
   ],
-  "test": { "run": "npm test", "on": [{ "node": "26" }] },
+  "test": {
+    "run": "npm test",
+    "on": [
+      {
+        "node": "26"
+      }
+    ]
+  },
   "codeql": ["javascript-typescript"],
   "publish": ["github-release"]
 }
