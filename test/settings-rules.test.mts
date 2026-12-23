@@ -33,6 +33,11 @@ describe('parseSettings', () => {
       'test.on.0.system',
     ],
     [
+      'an Intel Mac',
+      { ...SMALLEST, test: { run: 'x', on: [{ system: 'macos-x64' }] } },
+      'test.on.0.system',
+    ],
+    [
       'an unknown version file',
       { ...SMALLEST, version: 'version.txt' },
       'version',
