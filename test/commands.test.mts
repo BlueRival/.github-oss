@@ -129,9 +129,10 @@ describe('a release script that reads no repository, run as a command', () => {
       environment: {
         HEAD: head,
         BOT_NAME: 'bluerival-release-bot[bot]',
+        FORK: 'false',
         APPROVALS: JSON.stringify([
-          { login: 'wes', role: 'write', commit: head },
-          { login: 'ada', role: 'admin', commit: head },
+          { login: 'wes', role: 'write', commit: head, by: 'review' },
+          { login: 'ada', role: 'admin', commit: head, by: 'review' },
         ]),
       },
     });
@@ -146,8 +147,9 @@ describe('a release script that reads no repository, run as a command', () => {
       environment: {
         HEAD: head,
         BOT_NAME: 'bluerival-release-bot[bot]',
+        FORK: 'false',
         APPROVALS: JSON.stringify([
-          { login: 'wes', role: 'write', commit: head },
+          { login: 'wes', role: 'write', commit: head, by: 'review' },
         ]),
       },
     });
@@ -161,6 +163,7 @@ describe('a release script that reads no repository, run as a command', () => {
       environment: {
         HEAD: 'a'.repeat(40),
         BOT_NAME: 'bluerival-release-bot[bot]',
+        FORK: 'false',
         APPROVALS: '{"login":"ada"}',
       },
     });
