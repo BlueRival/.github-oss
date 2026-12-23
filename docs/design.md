@@ -85,13 +85,15 @@ asc and daemonix were the first projects.
 
 Shown on GitHub:
 
-1. npm accepts a release that runs in a shared workflow of another repository: asc 3.0.48.
-2. The queue, started by hand, merges a pull request of a project: https://github.com/BlueRival/asc/pull/113.
-3. A hook runs, in this repository.
+1. npm accepts a release that runs in a shared workflow of another repository: asc 3.0.48 to 3.0.50, daemonix 4.1.93 to 4.1.96.
+2. The queue merges a pull request of a project, started by hand (https://github.com/BlueRival/asc/pull/113) or by the label `release` (https://github.com/BlueRival/daemonix/pull/229).
+3. A release that stopped is started again by its tag, and versions still reach npm in order.
+4. A failed run opens an issue in the project.
+5. A hook runs, in this repository.
 
 Not shown yet:
 
-1. The label `release`, and an approving review, start the queue through `approval.yml`.
+1. An approving review starts the queue. It takes the same path as the label.
 2. A retry after a machine failure works without a second workflow file.
 3. Dependabot opens the pull request that moves a project to a new version of this repository. If it does not, this repository opens it.
 4. The queue makes `main_v<major>` under the rule sets.
