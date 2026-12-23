@@ -10,10 +10,10 @@ name: Release
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
-  pull_request_review:
-    types: [submitted]
-  pull_request_target:
-    types: [labeled]
+  # An approval, or the label "release": see approval.yml.
+  workflow_run:
+    workflows: [Approval]
+    types: [completed]
   push:
     branches: [main, 'main_v[0-9]+']
     tags: ['v*']

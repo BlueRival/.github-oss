@@ -9,6 +9,7 @@ A project is only configuration. The order of the steps, the permissions, the ve
 | File                               | What it is                                                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/workflows/release.yml`    | The caller. The same in every project of an organization: the events that start it, the most access it may have, and the secrets it passes by name. |
+| `.github/workflows/approval.yml`   | The same in every project. It rings the queue after an approval or the label `release`, and holds no key.                                           |
 | `.github/pipeline.json`            | The settings. The only file that differs between projects. Checked against a schema before anything runs.                                           |
 | `.github/hooks/<point>/action.yml` | Optional. A custom step at a fixed point.                                                                                                           |
 
@@ -75,7 +76,7 @@ A repository publishes one package. A connector is its own package in its own re
 ## To prove in the first trial
 
 1. npm accepts a release that runs in a shared workflow of another repository. Its documentation says that it checks the name of the calling file.
-2. An approval can start the queue from main's version of the caller. For a pull request from a fork, a label does it.
+2. An approval can start the queue from main's version of the caller, through `approval.yml`. A pull request from a fork needs an approving review: a label counts only on a branch of the project itself.
 3. The one-at-a-time queue is separate for each project.
 4. A hook in the project runs from the shared workflow.
 5. A retry after a machine failure works without a second workflow file.

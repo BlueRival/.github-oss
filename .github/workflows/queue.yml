@@ -6,7 +6,7 @@ name: Queue
 # pull request with git: no code of a pull request runs here.
 #
 # An admin lets a pull request in: by approving its head commit, by adding the label "release"
-# to it, which also works for a fork, or by starting this workflow by hand with its number.
+# to a branch of this repository, or by starting this workflow by hand with its number.
 on:
   workflow_call:
     secrets:
@@ -36,7 +36,6 @@ jobs:
       queue: max
     env:
       REPO: ${{ github.repository }}
-      PULL_REQUEST: ${{ github.event.inputs.pull_request || github.event.pull_request.number }}
     steps:
       - uses: $/.github/actions/tools
         id: tools
@@ -46,16 +45,44 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      # Sets PULL_REQUEST for the steps after it, and leaves it empty when nothing is to do. The
+      # workflow Approval names the head commit it ran for, and the open pull request of that
+      # commit is the one approved.
+      - name: Which pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ASKED: ${{ github.event.inputs.pull_request }}
+          RANG_BY: ${{ github.event.workflow_run.event }}
+          RUN: ${{ github.event.workflow_run.id }}
+          APPROVED_ON: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          number="$ASKED"
+          if [ "$EVENT" = workflow_run ]; then
+            number="$(gh api "repos/$REPO/pulls?state=open" --paginate \
+              --jq ".[] | select(.head.sha == \"$APPROVED_ON\") | .number" | head -n 1)"
+            if [ "$RANG_BY" = pull_request ]; then
+              labeled="$(gh api "repos/$REPO/actions/runs/$RUN/jobs" \
+                --jq '[.jobs[] | select(.name == "Labeled release" and .conclusion == "success")] | length')"
+              if [ "$labeled" = 0 ]; then
+                echo "Not in the queue: the label added is not \"release\"."
+                number=""
+              fi
+            fi
+          fi
+          case "$number" in
+            '') echo "Nothing to do: no open pull request has the approved commit as its head." ;;
+            *[!0-9]*) echo "::error::\"$number\" is not the number of a pull request."; exit 1 ;;
+          esac
+          echo "PULL_REQUEST=$number" >> "$GITHUB_ENV"
       - name: Read the pull request
         id: pr
+        if: env.PULL_REQUEST != ''
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
         run: |
-          case "$PULL_REQUEST" in
-            '' | *[!0-9]*) echo "::error::\"$PULL_REQUEST\" is not the number of a pull request."; exit 1 ;;
-          esac
           gh pr view "$PULL_REQUEST" --repo "$REPO" \
-            --json state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,body,title,author \
+            --json state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,body,title,author,labels \
             > "$RUNNER_TEMP/pull-request.json"
           open="$(jq -r '.state == "OPEN" and (.isDraft | not)' "$RUNNER_TEMP/pull-request.json")"
           if [ "$open" != true ]; then
@@ -84,26 +111,36 @@ jobs:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.event.sender.login }}
-          LABELED_ON: ${{ github.event.pull_request.head.sha }}
+          RANG_BY: ${{ github.event.workflow_run.event }}
+          APPROVED_ON: ${{ github.event.workflow_run.head_sha }}
           HEAD: ${{ steps.pr.outputs.old }}
+          FORK: ${{ steps.pr.outputs.fork }}
           BOT_NAME: ${{ steps.bot.outputs.app-slug }}[bot]
           TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
           approval() {
             role="$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null || true)"
-            jq -n --arg login "$1" --arg role "$role" --arg commit "$2" \
-              '{login: $login, role: $role, commit: $commit}'
+            jq -n --arg login "$1" --arg role "$role" --arg commit "$2" --arg by "$3" \
+              '{login: $login, role: $role, commit: $commit, by: $by}'
           }
           {
             case "$EVENT" in
-              # Started by hand. The run that a review asks for is started by GitHub's own bot,
-              # which has no role, so there only the review counts.
-              workflow_dispatch) approval "$ACTOR" "$HEAD" ;;
-              pull_request_target) approval "$ACTOR" "$LABELED_ON" ;;
+              # Started by hand, by this person.
+              workflow_dispatch) approval "$ACTOR" "$HEAD" hand ;;
+              # The label approves for whoever added "release" last, while it is on.
+              workflow_run)
+                on="$(jq -r 'any(.labels[]; .name == "release")' "$RUNNER_TEMP/pull-request.json")"
+                if [ "$RANG_BY" = pull_request ] && [ "$on" = true ]; then
+                  labeler="$(gh api "repos/$REPO/issues/$PULL_REQUEST/events" --paginate \
+                    --jq '.[] | select(.event == "labeled" and .label.name == "release") | .actor.login' |
+                    tail -n 1)"
+                  if [ -n "$labeler" ]; then approval "$labeler" "$APPROVED_ON" label; fi
+                fi
+                ;;
             esac
             gh api "repos/$REPO/pulls/$PULL_REQUEST/reviews" --paginate \
               --jq '.[] | select(.state == "APPROVED") | .user.login + " " + .commit_id' |
-              while read -r user commit; do approval "$user" "$commit"; done
+              while read -r user commit; do approval "$user" "$commit" review; done
           } | jq -s . > "$RUNNER_TEMP/approvals.json"
           by="$(APPROVALS="$(cat "$RUNNER_TEMP/approvals.json")" node "$TOOLS/admission.mts")"
           if [ -z "$by" ]; then
@@ -408,7 +445,7 @@ jobs:
           done
       # A label lets one head commit in, once. The next turn needs the label added again.
       - name: Take the label off
-        if: always() && github.event_name == 'pull_request_target'
+        if: always() && github.event.workflow_run.event == 'pull_request' && env.PULL_REQUEST != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr edit "$PULL_REQUEST" --repo "$REPO" --remove-label release

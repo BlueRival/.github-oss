@@ -46,35 +46,11 @@ jobs:
       security-events: write # stores what CodeQL finds
     uses: ./.github/workflows/scan.yml
 
-  # An approval runs the workflow file of the pull request, so it gets no key and only asks for
-  # a run of the default branch's file. GitHub gives a fork's pull request no right to ask: an
-  # admin adds the label "release" there.
-  approved:
-    name: Approved
-    if: >-
-      github.event_name == 'pull_request_review' && github.event.review.state == 'approved' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write # starts the run of the queue
-    steps:
-      - name: Ask for the release queue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          CALLER: ${{ github.workflow_ref }}
-          BRANCH: ${{ github.event.repository.default_branch }}
-          PULL_REQUEST: ${{ github.event.pull_request.number }}
-        run: |
-          file="${CALLER%%@*}"
-          gh workflow run "${file##*/}" --repo "$REPO" --ref "$BRANCH" -f "pull_request=$PULL_REQUEST"
-
   queue:
     name: Queue
     if: >-
       (github.event_name == 'workflow_dispatch' && github.event.inputs.pull_request != '') ||
-      (github.event_name == 'pull_request_target' && github.event.action == 'labeled' &&
-      github.event.label.name == 'release')
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     permissions:
       contents: read
       statuses: write # the checks "Version" and "Outside checks"
