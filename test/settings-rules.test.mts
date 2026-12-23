@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import { parseSettings, planOf } from '../scripts/settings-rules.mts';
+
+const SMALLEST = {
+  version: 'package.json',
+  check: ['npm run lint'],
+  test: { run: 'npm test', on: [{}] },
+};
+
+const BUILD = { run: 'npm pack', files: 'thing-*.tgz' };
+
+describe('parseSettings', () => {
+  it('fills in what a small project leaves out', () => {
+    expect(parseSettings(SMALLEST)).toStrictEqual({
+      ...SMALLEST,
+      test: { run: 'npm test', on: [{ system: 'linux' }] },
+      real: [],
+      publish: [],
+      codeql: [],
+      outside: [],
+      nightly: [],
+      tell: [],
+    });
+  });
+
+  it.each([
+    ['a name that is not known', { ...SMALLEST, tests: {} }, 'tests'],
+    ['an empty command', { ...SMALLEST, check: [' '] }, 'check.0'],
+    ['no checks', { ...SMALLEST, check: [] }, 'check'],
+    [
+      'an unknown system',
+      { ...SMALLEST, test: { run: 'x', on: [{ system: 'beos' }] } },
+      'test.on.0.system',
+    ],
+    [
+      'an unknown version file',
+      { ...SMALLEST, version: 'version.txt' },
+      'version',
+    ],
+    [
+      'npm without a build',
+      { ...SMALLEST, publish: ['npm'] },
+      'publish: npm needs "build"',
+    ],
+    [
+      'a real run without a build',
+      { ...SMALLEST, real: [{ name: 'Real run', run: 'x', on: [{}] }] },
+      'real: needs "build"',
+    ],
+    [
+      'a repository with a path',
+      { ...SMALLEST, tell: ['other/website'] },
+      'tell.0',
+    ],
+  ])('refuses %s, and names the field', (_, settings, field) => {
+    expect(() => parseSettings(settings)).toThrow(field);
+  });
+});
+
+describe('planOf', () => {
+  const settings = parseSettings({
+    ...SMALLEST,
+    test: {
+      run: 'npm test',
+      on: [
+        { node: '26' },
+        { system: 'macos-arm64', node: '26' },
+        { system: 'freebsd-15.1', node: '26', run: 'npm run test:bsd' },
+      ],
+    },
+    build: BUILD,
+    real: [
+      {
+        name: 'Real run',
+        run: 'sh run.sh',
+        on: [{ system: 'linux-arm64' }, {}],
+      },
+    ],
+  });
+
+  it('gives each place its machine, its name and its command', () => {
+    expect(planOf(settings, false)).toStrictEqual({
+      test: [
+        {
+          name: 'Test (Node 26)',
+          runner: 'ubuntu-latest',
+          freebsd: '',
+          node: '26',
+          run: 'npm test',
+        },
+        {
+          name: 'Test (macOS arm64, Node 26)',
+          runner: 'macos-latest',
+          freebsd: '',
+          node: '26',
+          run: 'npm test',
+        },
+        {
+          name: 'Test (FreeBSD 15.1, Node 26)',
+          runner: 'ubuntu-latest',
+          freebsd: '15.1',
+          node: '26',
+          run: 'npm run test:bsd',
+        },
+      ],
+      real: [
+        {
+          name: 'Real run (Linux arm64)',
+          runner: 'ubuntu-24.04-arm',
+          freebsd: '',
+          node: '',
+          run: 'sh run.sh',
+        },
+        {
+          name: 'Real run',
+          runner: 'ubuntu-latest',
+          freebsd: '',
+          node: '',
+          run: 'sh run.sh',
+        },
+      ],
+    });
+  });
+
+  it('leaves macOS out of a draft', () => {
+    const names = planOf(settings, true).test.map(cell => cell.name);
+    expect(names).toStrictEqual([
+      'Test (Node 26)',
+      'Test (FreeBSD 15.1, Node 26)',
+    ]);
+  });
+
+  it('refuses the same place twice', () => {
+    const twice = parseSettings({
+      ...SMALLEST,
+      test: { run: 'x', on: [{}, {}] },
+    });
+    expect(() => planOf(twice, false)).toThrow('"Test" is listed twice');
+  });
+});
