@@ -1,0 +1,351 @@
+name: Release
+
+# Publishes the version of a tag. Every place to publish is one job that knows how; the
+# settings only name the places. No code of the project runs in a job that can publish.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+# One release at a time, in the order of the tags. A release ends once its version can be
+# read back, so npm's latest only moves up.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  # Only the merge of a pull request into main, or into main_v<major> for an older major
+  # version, is released. This holds even for a tag that got past the rule set.
+  source:
+    name: The tag is a merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read # the pull request whose merge the tag names
+    outputs:
+      setup: ${{ steps.read.outputs.setup }}
+      build: ${{ steps.read.outputs.build }}
+      files: ${{ steps.read.outputs.files }}
+      publish: ${{ steps.read.outputs.publish }}
+      tell: ${{ steps.read.outputs.tell }}
+      package: ${{ steps.order.outputs.package }}
+      npm_tag: ${{ steps.order.outputs.npm_tag }}
+      latest: ${{ steps.newest.outputs.latest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Read .github/pipeline.json
+        id: read
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          node "$TOOLS/settings.mts" < .github/pipeline.json > "$RUNNER_TEMP/settings"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/settings"
+      - name: The tag is the version of the project
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION_FILE: ${{ steps.read.outputs.version_file }}
+        run: |
+          if [ "$VERSION_FILE" = VERSION ]; then version="$(cat VERSION)"; else version="$(jq -r .version package.json)"; fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG does not match the version $version of the project."
+            exit 1
+          fi
+      - name: The tag is the merge commit of a pull request into a release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          major="${TAG#v}"
+          major="${major%%.*}"
+          candidates='[]'
+          for base in main "main_v$major"; do
+            gh api "repos/$REPO/branches/$base" > /dev/null 2>&1 || continue
+            pulls="$(gh api "repos/$REPO/commits/$commit/pulls" \
+              --jq '[.[] | {number, base: .base.ref} + if .merge_commit_sha then {mergeCommit: .merge_commit_sha} else {} end]')"
+            status="$(gh api "repos/$REPO/compare/$base...$commit" --jq .status)"
+            candidates="$(jq -c --arg base "$base" --arg status "$status" --argjson pulls "$pulls" \
+              '. + [{base: $base, status: $status, pulls: $pulls}]' <<< "$candidates")"
+          done
+          COMMIT="$commit" CANDIDATES="$candidates" node "$TOOLS/release-source.mts"
+      # The version below must be on npm already. GitHub does not promise the order of the line.
+      - name: The order and the npm tag
+        id: order
+        if: contains(fromJSON(steps.read.outputs.publish), 'npm')
+        env:
+          TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          package="$(jq -r .name package.json)"
+          # A package that is not on npm yet has no versions. Any other failure ends the step.
+          if ! PUBLISHED="$(npm view "$package" versions --json --prefer-online 2> "$RUNNER_TEMP/npm-error")"; then
+            grep -q E404 "$RUNNER_TEMP/npm-error" || { cat "$RUNNER_TEMP/npm-error"; exit 1; }
+            PUBLISHED='[]'
+            latest=''
+          else
+            PUBLISHED="$(jq -c 'if type == "array" then . else [.] end' <<< "$PUBLISHED")"
+            latest="$(npm view "$package@latest" version --prefer-online)"
+          fi
+          export PUBLISHED
+          TAGS="$(git tag --list 'v*')"
+          export TAGS
+          if [ "$PUBLISHED" != '[]' ]; then VERSION="${TAG#v}" node "$TOOLS/release-order.mts"; fi
+          npm_tag="$(VERSION="${TAG#v}" LATEST="$latest" node "$TOOLS/publish-tag.mts")"
+          {
+            echo "package=$package"
+            echo "npm_tag=$npm_tag"
+          } | tee -a "$GITHUB_OUTPUT"
+      - name: Whether this is the newest version
+        id: newest
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          newest="$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+          if [ "$newest" = "$TAG" ]; then latest=true; else latest=false; fi
+          echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
+
+  # The merge required every check on the pull request's last commit. Only what those checks
+  # tested is released: the tag must have the same code, and build the same files, byte for byte.
+  # When the files are gone or differ, this fails and says how to make them again.
+  tested:
+    name: Tested before the merge
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # the runs of the checks and their files
+      pull-requests: read # the pull request that the tag merged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - if: hashFiles('.github/hooks/before-build/action.yml') != ''
+        uses: ./.github/hooks/before-build
+      - if: hashFiles('.nvmrc') != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Build
+        if: needs.source.outputs.build != ''
+        env:
+          SETUP: ${{ needs.source.outputs.setup }}
+          COMMAND: ${{ needs.source.outputs.build }}
+        run: |
+          bash -euo pipefail -c "$SETUP"
+          bash -euo pipefail -c "$COMMAND"
+      - if: hashFiles('.github/hooks/after-build/action.yml') != ''
+        uses: ./.github/hooks/after-build
+      - name: The same code and files as a commit whose checks passed
+        id: same
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CALLER: ${{ github.workflow_ref }}
+          BUILD: ${{ needs.source.outputs.build }}
+        run: |
+          stop() {
+            echo "::error::Not released. $1"
+            exit 1
+          }
+          sha="$(git rev-parse HEAD)"
+          head="$(gh api "repos/$REPO/commits/$sha/pulls" \
+            --jq ".[] | select(.merge_commit_sha == \"$sha\") | .head.sha" | head -n 1)"
+          [ -n "$head" ] || stop "No pull request merged as $sha."
+          tree="$(gh api "repos/$REPO/git/commits/$sha" --jq .tree.sha)"
+          head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)"
+          [ "$tree" = "$head_tree" ] || stop "$sha does not have the code of $head."
+          file="${CALLER%%@*}"
+          runs="$(gh run list --repo "$REPO" --workflow "${file##*/}" --commit "$head" --event pull_request \
+            --json databaseId --jq '.[].databaseId')"
+          for run in $runs; do
+            # A run for an edited description has no checks of the code in it.
+            passed="$(gh api "repos/$REPO/actions/runs/$run/jobs" --paginate \
+              --jq '.jobs[] | select(.name | endswith("Check / Passed")) | .conclusion')"
+            [ "$passed" = success ] || continue
+            if [ -z "$BUILD" ]; then
+              echo "The checks of run $run passed on $head, which has the same code."
+              exit 0
+            fi
+            again="Run its checks again, then this release: gh run rerun $run --repo $REPO"
+            there="$RUNNER_TEMP/tested-$run"
+            gh run download "$run" --repo "$REPO" --name package --dir "$there" ||
+              stop "The files of run $run are gone. $again"
+            while IFS= read -r -d '' each; do
+              cmp "$each" "./${each#"$there"/}" || stop "The files differ from the ones run $run tested. $again"
+            done < <(find "$there" -type f -print0)
+            echo "The checks of run $run passed on $head, which has the same code and builds the same files."
+            exit 0
+          done
+          stop "No run of the checks passed on $head."
+      # The files that were tested, byte for byte.
+      - if: needs.source.outputs.build != ''
+        name: Keep the tested files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ needs.source.outputs.files }}
+          if-no-files-found: error
+          retention-days: 1
+
+  ready:
+    name: Ready to publish
+    needs: [source, tested]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # proves to Sigstore which workflow built the files
+      attestations: write # stores the build provenance
+      contents: read
+    steps:
+      - if: needs.source.outputs.build != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      # Signs a statement of which workflow built the files from which commit (SLSA build
+      # provenance). Anyone can check it with: gh attestation verify <file> --repo <repository>
+      - name: Build provenance
+        id: provenance
+        if: needs.source.outputs.build != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/package/**
+      # The release gets the Sigstore bundle as it is, and the signed statement on its own.
+      - name: Files for the release
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP"
+          if [ -n "$BUNDLE" ]; then
+            files=(package/*)
+            name="$(basename "${files[0]}")"
+            [ "${#files[@]}" = 1 ] || name="$TAG"
+            cp "$BUNDLE" "package/$name.sigstore.json"
+            jq -ec 'select(.dsseEnvelope.payloadType == "application/vnd.in-toto+json") | .dsseEnvelope' \
+              "$BUNDLE" > "package/$name.intoto.jsonl"
+          else
+            echo "$TAG has no files." > package/none
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+          retention-days: 1
+
+  npm:
+    name: Publish to npm
+    needs: [source, ready]
+    if: >-
+      contains(fromJSON(needs.source.outputs.publish), 'npm')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write # proves to npm which workflow is publishing
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/package
+      - name: Publish that package
+        env:
+          NPM_TAG: ${{ needs.source.outputs.npm_tag }}
+        run: npm publish --ignore-scripts --tag "$NPM_TAG" "$RUNNER_TEMP"/package/*.tgz
+      # npm takes minutes before it shows a new version, and the next release needs this one.
+      - name: npm shows the version
+        timeout-minutes: 15
+        env:
+          PACKAGE: ${{ needs.source.outputs.package }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          until npm view "$PACKAGE@${TAG#v}" version --prefer-online > /dev/null 2>&1; do sleep 15; done
+          echo "npm shows $PACKAGE@${TAG#v}."
+
+  github:
+    name: GitHub release
+    needs: [source, ready, npm]
+    # After npm, where there is npm: a GitHub release says that the version can be installed.
+    if: >-
+      !cancelled() && needs.ready.result == 'success' &&
+      (needs.npm.result == 'success' || needs.npm.result == 'skipped') &&
+      contains(fromJSON(needs.source.outputs.publish), 'github-release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # creates the GitHub release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/package
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          LATEST: ${{ needs.source.outputs.latest }}
+        run: |
+          cd "$RUNNER_TEMP"
+          files=(package/*)
+          [ "${files[0]}" != package/none ] || files=()
+          gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes --latest="$LATEST" "${files[@]}"
+
+  tell:
+    name: Tell ${{ matrix.repository }}
+    needs: [source, npm, github]
+    if: >-
+      !cancelled() && needs.source.result == 'success' && needs.source.outputs.tell != '[]' &&
+      (needs.npm.result == 'success' || needs.github.result == 'success') &&
+      needs.npm.result != 'failure' && needs.github.result != 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The release is done, and a signal that fails must not fail it.
+    continue-on-error: true
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: ${{ fromJSON(needs.source.outputs.tell) }}
+    steps:
+      - name: Bot token for that repository only
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.repository }}
+          permission-contents: write
+      - name: Send the signal
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          REPOSITORY: ${{ github.repository_owner }}/${{ matrix.repository }}
+        run: gh api --method POST "repos/$REPOSITORY/dispatches" -f event_type=deploy

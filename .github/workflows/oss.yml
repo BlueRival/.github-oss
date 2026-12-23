@@ -93,6 +93,23 @@ jobs:
     secrets:
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
 
+  release:
+    name: Release
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '')
+    permissions:
+      contents: write # creates the GitHub release
+      actions: read # the runs of the checks and their packages
+      pull-requests: read # the pull request that the tag merged
+      id-token: write # proves to npm and to Sigstore which workflow is publishing
+      attestations: write # stores the build provenance
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: ${{ github.event.inputs.tag || github.ref_name }}
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
   nightly:
     name: Nightly
     if: github.event_name == 'schedule'
@@ -104,7 +121,7 @@ jobs:
   # start another run again.
   care:
     name: Care
-    needs: [description, check, scan, queue, tag, nightly]
+    needs: [description, check, scan, queue, tag, release, nightly]
     if: >-
       !cancelled() && (contains(needs.*.result, 'failure') ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.retry != ''))

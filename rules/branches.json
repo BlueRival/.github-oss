@@ -1,0 +1,30 @@
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["~DEFAULT_BRANCH", "refs/heads/main_v*"],
+      "exclude": []
+    }
+  },
+  "bypass_actors": [],
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": true,
+        "required_status_checks": [
+          { "context": "OSS / Description / Passed" },
+          { "context": "OSS / Check / Passed" },
+          { "context": "CodeQL" },
+          { "context": "Version" },
+          { "context": "Outside checks" }
+        ]
+      }
+    }
+  ]
+}
