@@ -1,0 +1,414 @@
+name: Queue
+
+# The release queue. It takes one pull request at a time and drops none: puts it on top of its
+# target branch, sets the next version last, waits for the required checks, and merges. It runs
+# the default branch's workflow file and the scripts of this repository, and it only reads the
+# pull request with git: no code of a pull request runs here.
+#
+# An admin lets a pull request in: by approving its head commit, by adding the label "release"
+# to it, which also works for a fork, or by starting this workflow by hand with its number.
+on:
+  workflow_call:
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  queue:
+    name: Release queue
+    runs-on: ubuntu-latest
+    # Only ends a run that hangs.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      statuses: write # the checks "Version" and "Outside checks"
+      checks: read # waiting for the required checks
+      actions: write # runs again the required checks that failed before this turn
+      pull-requests: write # reading the pull request while it waits, and taking the label off
+      issues: write # the issue about a merge without an outside check
+    # Every approved pull request waits in this line, and none is dropped from it.
+    concurrency:
+      group: release-queue
+      cancel-in-progress: false
+      queue: max
+    env:
+      REPO: ${{ github.repository }}
+      PULL_REQUEST: ${{ github.event.inputs.pull_request || github.event.pull_request.number }}
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Bot token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      - name: Read the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          case "$PULL_REQUEST" in
+            '' | *[!0-9]*) echo "::error::\"$PULL_REQUEST\" is not the number of a pull request."; exit 1 ;;
+          esac
+          gh pr view "$PULL_REQUEST" --repo "$REPO" \
+            --json state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,body,title,author \
+            > "$RUNNER_TEMP/pull-request.json"
+          open="$(jq -r '.state == "OPEN" and (.isDraft | not)' "$RUNNER_TEMP/pull-request.json")"
+          if [ "$open" != true ]; then
+            echo "Not in the queue: the pull request is merged, closed, or a draft."
+          fi
+          fork="$(jq -r .isCrossRepository "$RUNNER_TEMP/pull-request.json")"
+          # A fork's branch cannot be pushed to. Its commits go on a branch of this repository.
+          if [ "$fork" = true ]; then
+            head="fork/$PULL_REQUEST"
+          else
+            head="$(jq -r .headRefName "$RUNNER_TEMP/pull-request.json")"
+          fi
+          {
+            echo "open=$open"
+            echo "fork=$fork"
+            echo "head=$head"
+            echo "base=$(jq -r .baseRefName "$RUNNER_TEMP/pull-request.json")"
+            echo "old=$(jq -r .headRefOid "$RUNNER_TEMP/pull-request.json")"
+          } >> "$GITHUB_OUTPUT"
+      # Every approval there is goes in, each with the commit it was given on. Which one counts
+      # is decided by admission-rules.mts.
+      - name: Approved by an admin
+        id: approved
+        if: steps.pr.outputs.open == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.event.sender.login }}
+          LABELED_ON: ${{ github.event.pull_request.head.sha }}
+          HEAD: ${{ steps.pr.outputs.old }}
+          BOT_NAME: ${{ steps.bot.outputs.app-slug }}[bot]
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          approval() {
+            role="$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null || true)"
+            jq -n --arg login "$1" --arg role "$role" --arg commit "$2" \
+              '{login: $login, role: $role, commit: $commit}'
+          }
+          {
+            case "$EVENT" in
+              # Started by hand. The run that a review asks for is started by GitHub's own bot,
+              # which has no role, so there only the review counts.
+              workflow_dispatch) approval "$ACTOR" "$HEAD" ;;
+              pull_request_target) approval "$ACTOR" "$LABELED_ON" ;;
+            esac
+            gh api "repos/$REPO/pulls/$PULL_REQUEST/reviews" --paginate \
+              --jq '.[] | select(.state == "APPROVED") | .user.login + " " + .commit_id' |
+              while read -r user commit; do approval "$user" "$commit"; done
+          } | jq -s . > "$RUNNER_TEMP/approvals.json"
+          by="$(APPROVALS="$(cat "$RUNNER_TEMP/approvals.json")" node "$TOOLS/admission.mts")"
+          if [ -z "$by" ]; then
+            echo "Not in the queue: no admin approved $HEAD, the head commit now."
+            exit 0
+          fi
+          echo "Approved by $by."
+          echo "by=$by" >> "$GITHUB_OUTPUT"
+      # The pull request goes into its own folder, where only git reads it.
+      # A commit of a fork is fetched by the pull request's own ref in this repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.approved.outputs.by
+        with:
+          ref: ${{ steps.pr.outputs.fork == 'true' && format('refs/pull/{0}/head', env.PULL_REQUEST) || steps.pr.outputs.old }}
+          path: pull-request
+          fetch-depth: 0
+          token: ${{ steps.bot.outputs.token }}
+      # The description and the title are text that anyone can write, so they reach the
+      # scripts in the environment and never in a command line.
+      - name: Put the branch on its target, with its version commit last
+        id: version
+        if: steps.approved.outputs.by
+        working-directory: pull-request
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          BOT_NAME: ${{ steps.bot.outputs.app-slug }}[bot]
+          BY: ${{ steps.approved.outputs.by }}
+          HEAD_BRANCH: ${{ steps.pr.outputs.head }}
+          BASE_BRANCH: ${{ steps.pr.outputs.base }}
+          OLD: ${{ steps.pr.outputs.old }}
+          FORK: ${{ steps.pr.outputs.fork }}
+        run: |
+          # Checks that started before this moment are results of an earlier turn.
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          bot_id="$(gh api "/users/$BOT_NAME" --jq .id)"
+          export BOT_EMAIL="$bot_id+$BOT_NAME@users.noreply.github.com"
+          export BASE_REF="origin/$BASE_BRANCH"
+          BODY="$(jq -r '.body' "$RUNNER_TEMP/pull-request.json")"
+          export BODY
+          # A dependency bot cannot fill in the fields. Its update is a revision, with one
+          # entry made of its title.
+          if [ "$(jq -r .author.login "$RUNNER_TEMP/pull-request.json")" = app/dependabot ]; then
+            DEFAULT_ENTRY="Internal: $(jq -r .title "$RUNNER_TEMP/pull-request.json")"
+            export DEFAULT_SCOPE=revision DEFAULT_ENTRY
+          fi
+          git fetch -q --tags origin
+          # The settings of the target branch, never those of the pull request.
+          git show "$BASE_REF:.github/pipeline.json" | node "$TOOLS/settings.mts" > "$RUNNER_TEMP/settings"
+          VERSION_FILE="$(sed -n 's/^version_file=//p' "$RUNNER_TEMP/settings")"
+          export VERSION_FILE
+          grep '^outside=' "$RUNNER_TEMP/settings" >> "$GITHUB_OUTPUT"
+          # The fork's pull request may have moved since it was read: only the approved
+          # commit goes on.
+          if ! git cat-file -e "$OLD^{commit}" 2>/dev/null; then
+            echo "The branch moved after the approval: it needs a new approval."
+            exit 0
+          fi
+          git checkout -q -B "$HEAD_BRANCH" "$OLD"
+          scope="$(node "$TOOLS/change-scope.mts")"
+          result="$(node "$TOOLS/set-version.mts" "$scope")"
+          echo "$result"
+          case "$result" in
+            "needs hands: "*)
+              gh pr comment "$PULL_REQUEST" --repo "$REPO" --body \
+                "The release queue cannot put this branch on top of $BASE_BRANCH (${result#needs hands: }). Rebase it on $BASE_BRANCH, push, and approve it again."
+              exit 1
+              ;;
+          esac
+          if [ "$FORK" = true ]; then
+            # The branch fork/<number> belongs to the queue: each turn replaces it.
+            git push --force origin "HEAD:refs/heads/$HEAD_BRANCH"
+            carrier="$(gh pr list --repo "$REPO" --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number // empty')"
+            if [ -z "$carrier" ]; then
+              jq -r '.body' "$RUNNER_TEMP/pull-request.json" > "$RUNNER_TEMP/carrier-body.md"
+              printf '\n\nCarries #%s from a fork, as approved by %s.\n' "$PULL_REQUEST" "$BY" >> "$RUNNER_TEMP/carrier-body.md"
+              url="$(gh pr create --repo "$REPO" --base "$BASE_BRANCH" --head "$HEAD_BRANCH" \
+                --title "$(jq -r .title "$RUNNER_TEMP/pull-request.json")" --body-file "$RUNNER_TEMP/carrier-body.md")"
+              carrier="${url##*/}"
+            fi
+            echo "number=$carrier" >> "$GITHUB_OUTPUT"
+          else
+            # The lease fails when the branch moved since it was approved. That push needs a
+            # new approval, so this turn ends.
+            if ! git push --force-with-lease="refs/heads/$HEAD_BRANCH:$OLD" origin "HEAD:refs/heads/$HEAD_BRANCH"; then
+              echo "The branch moved after the approval: it needs a new approval."
+              exit 0
+            fi
+            echo "number=$PULL_REQUEST" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "tip=$(git rev-parse HEAD)"
+            echo "since=$since"
+            echo "scope=$scope"
+          } >> "$GITHUB_OUTPUT"
+      - name: Mark the commit to merge
+        if: steps.version.outputs.tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIP: ${{ steps.version.outputs.tip }}
+        run: |
+          gh api "repos/$REPO/statuses/$TIP" -f state=success -f context=Version \
+            -f description="Next in the release queue: merged when the required checks pass."
+      # The queue holds until this pull request is merged, so the next one counts its version
+      # from this release. The wait may take longer than the bot's token lasts, so it reads
+      # with the token of the workflow, which lasts as long as the job. A required check that
+      # failed in this turn ends it; a cancelled one waits, because the care stage may run it again.
+      # A failure from an earlier turn, which GitHub still shows when this turn pushed no new
+      # commit, is run again once (merge-rules.mts).
+      - name: Wait for the required checks
+        id: wait
+        if: steps.version.outputs.tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ steps.version.outputs.number }}
+          TIP: ${{ steps.version.outputs.tip }}
+          OLD: ${{ steps.pr.outputs.old }}
+          BASE_BRANCH: ${{ steps.pr.outputs.base }}
+          SINCE: ${{ steps.version.outputs.since }}
+          OUTSIDE: ${{ steps.version.outputs.outside }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          rerun=false
+          # GitHub may report the head the queue pushed over (OLD) for a while after the
+          # push. That is not a move: wait until it shows TIP, up to 30 reads.
+          stale=0
+          while true; do
+            now="$(gh pr view "$PULL_REQUEST" --repo "$REPO" --json state,headRefOid --jq '.state + " " + .headRefOid')"
+            case "$now" in
+              "MERGED "*)
+                echo "Merged."
+                echo "merged=true" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              "CLOSED "*)
+                echo "Closed without a merge."
+                exit 0
+                ;;
+            esac
+            case "${now#* }" in
+              "$TIP") ;;
+              "$OLD")
+                stale=$((stale + 1))
+                if [ "$stale" -gt 30 ]; then
+                  echo "::error::GitHub still shows $OLD as the head after 30 reads: approve the pull request again."
+                  exit 1
+                fi
+                sleep 20
+                continue
+                ;;
+              *)
+                echo "The branch moved: it needs a new approval."
+                exit 0
+                ;;
+            esac
+            # The checks the branch requires are read each time, so a change to the rules
+            # counts at once. A required check that has not reported yet is not in the list
+            # of checks: it waits.
+            required="$(gh api "repos/$REPO/rules/branches/$BASE_BRANCH" \
+              --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')"
+            # gh exits with 8 while a check is pending, and fails before the first check
+            # reports: both wait.
+            checks="$(gh pr checks "$PULL_REQUEST" --repo "$REPO" --json name,bucket,startedAt,completedAt,link 2>/dev/null)" || true
+            [ -n "$checks" ] || checks='[]'
+            readiness="$(REQUIRED="$required" CHECKS="$checks" SINCE="$SINCE" RERUN="$rerun" node "$TOOLS/merge-readiness.mts")"
+            case "$readiness" in
+              ready | "ready without: "*)
+                missing="${readiness#ready}"
+                missing="${missing# without: }"
+                description="Every one passed."
+                [ -z "$missing" ] || description="Merged without $missing: its service is down."
+                gh api "repos/$REPO/statuses/$TIP" -f state=success -f context="Outside checks" \
+                  -f description="$description"
+                {
+                  echo "ready=true"
+                  echo "missing=$missing"
+                } >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              "failed: "*)
+                # GitHub ends a job that no machine took. The care stage starts such a run
+                # again, so the queue goes on waiting for it.
+                if REPO="$REPO" CHECKS="$checks" bash "$TOOLS/machine-failure.sh"; then
+                  sleep 60
+                  continue
+                fi
+                echo "::error::Not merged: required checks failed: ${readiness#failed: }"
+                exit 1
+                ;;
+              "rerun: "*)
+                for run in ${readiness#rerun: }; do
+                  echo "Running workflow run $run again: its required checks failed before this turn."
+                  gh run rerun "$run" --failed --repo "$REPO"
+                done
+                rerun=true
+                ;;
+            esac
+            sleep 20
+          done
+      # The bot may skip the review from a code owner, which the admin's approval stands in
+      # for, and nothing else. Its token is made now, so the wait above cannot outlast it.
+      - name: Bot token for the merge
+        id: merger
+        if: steps.wait.outputs.ready == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      # The change after the last release of a major version makes the next one. The last release
+      # gets its own branch first, so it can still be fixed.
+      - name: Keep the branch of the older major version
+        if: steps.wait.outputs.ready == 'true' && steps.version.outputs.scope == 'major'
+        working-directory: pull-request
+        env:
+          GH_TOKEN: ${{ steps.merger.outputs.token }}
+          BASE_BRANCH: ${{ steps.pr.outputs.base }}
+        run: |
+          last="$(git tag --list 'v[0-9]*' --merged "origin/$BASE_BRANCH" --sort=-version:refname |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if [ -z "$last" ]; then
+            echo "Nothing is released yet, so there is no older version to keep."
+            exit 0
+          fi
+          major="${last#v}"
+          branch="main_v${major%%.*}"
+          if gh api "repos/$REPO/git/ref/heads/$branch" > /dev/null 2>&1; then
+            echo "$branch exists."
+            exit 0
+          fi
+          gh api "repos/$REPO/git/refs" -f "ref=refs/heads/$branch" \
+            -f "sha=$(git rev-parse "$last^{commit}")" --silent
+          echo "Made $branch from $last."
+      # GitHub may still refuse the merge for a short while after the last check passed, so a
+      # refusal is tried again, up to 15 times.
+      - name: Merge
+        id: merge
+        if: steps.wait.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.merger.outputs.token }}
+          PULL_REQUEST: ${{ steps.version.outputs.number }}
+          TIP: ${{ steps.version.outputs.tip }}
+        run: |
+          for attempt in $(seq 15); do
+            if gh pr merge "$PULL_REQUEST" --repo "$REPO" --merge --admin --match-head-commit "$TIP"; then
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            state="$(gh pr view "$PULL_REQUEST" --repo "$REPO" --json state,headRefOid --jq '.state + " " + .headRefOid')"
+            case "$state" in
+              "MERGED "*)
+                echo "merged=true" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              "OPEN $TIP") echo "Refused on attempt $attempt; trying again." ;;
+              *)
+                echo "Closed, or the branch moved: it needs a new approval."
+                exit 0
+                ;;
+            esac
+            sleep 20
+          done
+          echo "::error::GitHub refused the merge 15 times."
+          exit 1
+      # A merge without an outside check is never silent: the pull request says so, and an issue
+      # stays open until somebody has read the late result. One issue collects a whole outage.
+      - name: Report the outside check that is missing
+        if: steps.merge.outputs.merged == 'true' && steps.wait.outputs.missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ steps.version.outputs.number }}
+          MISSING: ${{ steps.wait.outputs.missing }}
+        run: |
+          title="Read the late result of $MISSING"
+          text="#$PULL_REQUEST was merged without $MISSING: every other required check passed, and the status page of the company says its service is down. Once the service works again, read its result for the code of this pull request, and fix what it finds in a new pull request."
+          gh pr comment "$PULL_REQUEST" --repo "$REPO" --body "$text"
+          issue="$(TITLE="$title" gh issue list --repo "$REPO" --state open --limit 200 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$REPO" --body "$text"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body "$text"
+          fi
+      # The fork's pull request is done: its commits were merged through the queue's own.
+      - name: Close the fork's pull request
+        if: (steps.wait.outputs.merged == 'true' || steps.merge.outputs.merged == 'true') && steps.pr.outputs.fork == 'true'
+        env:
+          GH_TOKEN: ${{ steps.merger.outputs.token || github.token }}
+          CARRIER: ${{ steps.version.outputs.number }}
+        run: |
+          gh pr close "$PULL_REQUEST" --repo "$REPO" --comment \
+            "Merged through #$CARRIER, with its version commit. Thank you."
+      # A commit the queue left without merging it may not be merged outside the queue.
+      - name: Unmark the commit
+        if: always() && steps.version.outputs.tip && steps.wait.outputs.merged != 'true' && steps.merge.outputs.merged != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIP: ${{ steps.version.outputs.tip }}
+        run: |
+          for context in Version "Outside checks"; do
+            gh api "repos/$REPO/statuses/$TIP" -f state=failure -f context="$context" \
+              -f description="Left the release queue without a merge. It needs a new approval."
+          done
+      # A label lets one head commit in, once. The next turn needs the label added again.
+      - name: Take the label off
+        if: always() && github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr edit "$PULL_REQUEST" --repo "$REPO" --remove-label release
