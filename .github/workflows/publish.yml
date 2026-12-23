@@ -38,6 +38,7 @@ jobs:
       files: ${{ steps.read.outputs.files }}
       publish: ${{ steps.read.outputs.publish }}
       tell: ${{ steps.read.outputs.tell }}
+      minutes: ${{ steps.read.outputs.release_minutes }}
       package: ${{ steps.order.outputs.package }}
       head: ${{ steps.merge.outputs.head }}
       npm_tag: ${{ steps.order.outputs.npm_tag }}
@@ -293,6 +294,34 @@ jobs:
         run: |
           until npm view "$PACKAGE@${TAG#v}" version --prefer-online > /dev/null 2>&1; do sleep 15; done
           echo "npm shows $PACKAGE@${TAG#v}."
+
+  # From the merge commit to the time npm gives for the version. The version is out, so a time
+  # over the limit, or one that cannot be read, never fails the release.
+  time:
+    name: Release time
+    needs: [source, npm]
+    if: needs.source.outputs.minutes != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read # the time of the merge commit
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Measure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          PACKAGE: ${{ needs.source.outputs.package }}
+          MINUTES: ${{ needs.source.outputs.minutes }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          MERGED="$(gh api "repos/$REPO/commits/$TAG" --jq .commit.committer.date)"
+          PUBLISHED="$(npm view "$PACKAGE" time --json --prefer-online | jq -er --arg v "${TAG#v}" '.[$v]')"
+          export MERGED PUBLISHED
+          node "$TOOLS/release-time.mts"
 
   github:
     name: GitHub release

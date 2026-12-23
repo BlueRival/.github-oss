@@ -74,6 +74,8 @@ const settingsSchema = z.strictObject({
   outside: z.array(z.enum(['sonarcloud', 'socket'])).default([]),
   /** How long the checks may take. Longer gives a warning, never a failure. */
   testTimeMinutes: z.int().min(1).max(600).exactOptional(),
+  /** How long a release may take, from the merge to npm. Longer gives a warning. */
+  releaseTimeMinutes: z.int().min(1).max(600).exactOptional(),
   /** Commands of the scheduled run. Files they change become a pull request. */
   nightly: z.array(commandSchema).max(MAX_LIST).default([]),
   /** Repositories of the same organization that get a "deploy" signal after a release. */
@@ -112,6 +114,14 @@ export function parseSettings(input: Unchecked): Settings {
   if (settings.build === undefined && settings.publish.includes('npm')) {
     throw new Error(
       '.github/pipeline.json is not valid:\n  publish: npm needs "build", which makes the package',
+    );
+  }
+  if (
+    settings.releaseTimeMinutes !== undefined &&
+    !settings.publish.includes('npm')
+  ) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  releaseTimeMinutes: needs npm in "publish", which gives the time of the release',
     );
   }
   return settings;
