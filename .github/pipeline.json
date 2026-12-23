@@ -1,0 +1,20 @@
+{
+  "version": "package.json",
+  "setup": "npm ci",
+  "check": [
+    "npm run format:check",
+    "npm run typecheck",
+    "true",
+    "test \"$HOOK_BEFORE_CHECK\" = ran"
+  ],
+  "test": {
+    "run": "npm test",
+    "on": [
+      {
+        "node": "26"
+      }
+    ]
+  },
+  "codeql": ["javascript-typescript"],
+  "publish": ["github-release"]
+}

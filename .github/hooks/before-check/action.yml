@@ -1,0 +1,7 @@
+name: Before the checks
+description: Proves on every pull request that a hook of a project runs. The settings check what it leaves behind.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "HOOK_BEFORE_CHECK=ran" >> "$GITHUB_ENV"

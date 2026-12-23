@@ -1,0 +1,84 @@
+name: Scan
+
+# Known vulnerabilities, faults that CodeQL finds, and dependencies that a pull request adds.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      codeql: ${{ steps.read.outputs.codeql }}
+      npm: ${{ steps.read.outputs.npm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Read .github/pipeline.json
+        id: read
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          node "$TOOLS/settings.mts" < .github/pipeline.json > "$RUNNER_TEMP/settings"
+          {
+            grep '^codeql=' "$RUNNER_TEMP/settings"
+            if [ -f package-lock.json ]; then echo npm=true; else echo npm=false; fi
+          } >> "$GITHUB_OUTPUT"
+
+  audit:
+    name: Known vulnerabilities
+    needs: plan
+    if: needs.plan.outputs.npm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads the lock file only: every dependency, also those used only to develop and build.
+      - run: npm audit --package-lock-only --audit-level=moderate
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write # stores what CodeQL finds
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.plan.outputs.codeql) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+
+  dependencies:
+    name: New dependencies
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate

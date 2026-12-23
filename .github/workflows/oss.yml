@@ -1,0 +1,47 @@
+name: OSS
+
+# The one workflow that a project calls. Each stage is a workflow of its own, and that is not
+# only for reading: GitHub counts a skipped job as passed. A check that a merge requires is
+# therefore inside its stage, where it does not exist at all until the stage runs.
+on:
+  workflow_call:
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        description: The key of the release bot. Pull requests of forks do not get it.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  description:
+    name: Description
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/description.yml
+
+  # Not when only the description was edited: the code is the same. A new push cancels the run
+  # of the commit it replaces, because only the newest commit can be merged.
+  check:
+    name: Check
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    concurrency:
+      group: check-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read # the times of the jobs and the last releases, for the health numbers
+      id-token: write # proves to Codecov which repository sends the coverage
+      security-events: write # stores what CodeQL finds
+    uses: ./.github/workflows/check.yml
+
+  # On main and on a schedule: the base that CodeQL compares a pull request with, and
+  # vulnerabilities that became known without a change here.
+  scan:
+    name: Scan
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && github.ref_type == 'branch')
+    permissions:
+      contents: read
+      security-events: write # stores what CodeQL finds
+    uses: ./.github/workflows/scan.yml
