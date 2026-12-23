@@ -222,7 +222,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
-          path: package
+          path: ${{ runner.temp }}/package
       # Signs a statement of which workflow built the files from which commit (SLSA build
       # provenance). Anyone can check it with: gh attestation verify <file> --repo <repository>
       - name: Build provenance
@@ -230,14 +230,15 @@ jobs:
         if: needs.source.outputs.build != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: package/**
+          subject-path: ${{ runner.temp }}/package/**
       # The release gets the Sigstore bundle as it is, and the signed statement on its own.
       - name: Files for the release
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
           TAG: ${{ inputs.tag }}
         run: |
-          mkdir -p package
+          mkdir -p "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP"
           if [ -n "$BUNDLE" ]; then
             files=(package/*)
             name="$(basename "${files[0]}")"
@@ -251,7 +252,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed
-          path: package
+          path: ${{ runner.temp }}/package
           if-no-files-found: error
           retention-days: 1
 
@@ -273,11 +274,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed
-          path: package
+          path: ${{ runner.temp }}/package
       - name: Publish that package
         env:
           NPM_TAG: ${{ needs.source.outputs.npm_tag }}
-        run: npm publish --ignore-scripts --tag "$NPM_TAG" ./package/*.tgz
+        run: npm publish --ignore-scripts --tag "$NPM_TAG" "$RUNNER_TEMP"/package/*.tgz
       # npm takes minutes before it shows a new version, and the next release needs this one.
       - name: npm shows the version
         timeout-minutes: 15
@@ -304,7 +305,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed
-          path: package
+          path: ${{ runner.temp }}/package
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -312,6 +313,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           LATEST: ${{ needs.source.outputs.latest }}
         run: |
+          cd "$RUNNER_TEMP"
           files=(package/*)
           [ "${files[0]}" != package/none ] || files=()
           gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes --latest="$LATEST" "${files[@]}"
