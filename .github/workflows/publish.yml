@@ -230,7 +230,8 @@ jobs:
           name: package
           path: ${{ runner.temp }}/package
       # Signs a statement of which workflow built the files from which commit (SLSA build
-      # provenance). Anyone can check it with: gh attestation verify <file> --repo <repository>
+      # provenance). The signer is this repository, so anyone checks a file with:
+      #   gh attestation verify <file> --repo <repository> --signer-repo BlueRival/.github-oss
       - name: Build provenance
         id: provenance
         if: needs.source.outputs.build != ''

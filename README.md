@@ -13,6 +13,7 @@ An admin of the project does this once.
 3. Write `.github/pipeline.json`. `scripts/settings-rules.mts` holds every setting, and a wrong one fails the first check with the reason.
 4. For npm, name the project's `release.yml` as the package's trusted publisher.
 5. Merge that. Then put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
+6. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
 
 ## About this repository
 
