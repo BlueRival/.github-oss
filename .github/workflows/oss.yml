@@ -45,3 +45,72 @@ jobs:
       contents: read
       security-events: write # stores what CodeQL finds
     uses: ./.github/workflows/scan.yml
+
+  # An approval runs the workflow file of the pull request, so it gets no key and only asks for
+  # a run of the default branch's file. GitHub gives a fork's pull request no right to ask: an
+  # admin adds the label "release" there.
+  approved:
+    name: Approved
+    if: >-
+      github.event_name == 'pull_request_review' && github.event.review.state == 'approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # starts the run of the queue
+    steps:
+      - name: Ask for the release queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CALLER: ${{ github.workflow_ref }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          file="${CALLER%%@*}"
+          gh workflow run "${file##*/}" --repo "$REPO" --ref "$BRANCH" -f "pull_request=$PULL_REQUEST"
+
+  queue:
+    name: Queue
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.pull_request != '') ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'labeled' &&
+      github.event.label.name == 'release')
+    permissions:
+      contents: read
+      statuses: write # the checks "Version" and "Outside checks"
+      checks: read # waiting for the required checks
+      actions: write # runs again the required checks that failed before this turn
+      pull-requests: write # reading the pull request while it waits, and taking the label off
+      issues: write # the issue about a merge without an outside check
+    uses: ./.github/workflows/queue.yml
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  tag:
+    name: Tag
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    uses: ./.github/workflows/tag.yml
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  nightly:
+    name: Nightly
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/nightly.yml
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  # Runs once every other stage has ended, and only when one failed, or when it was asked to
+  # start another run again.
+  care:
+    name: Care
+    needs: [description, check, scan, queue, tag, nightly]
+    if: >-
+      !cancelled() && (contains(needs.*.result, 'failure') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.retry != ''))
+    permissions:
+      contents: read
+      checks: read # why GitHub ended a job
+      actions: write # starts the failed jobs again
+      issues: write # the issue about a failed run
+    uses: ./.github/workflows/care.yml

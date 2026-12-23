@@ -4,7 +4,7 @@
   "check": [
     "npm run format:check",
     "npm run typecheck",
-    "true",
+    "shellcheck scripts/*.sh",
     "test \"$HOOK_BEFORE_CHECK\" = ran"
   ],
   "test": {
