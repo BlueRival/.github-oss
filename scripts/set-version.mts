@@ -104,6 +104,23 @@ export interface VersionSet {
   readonly committed: boolean;
 }
 
+// The version in the version file of the target branch. A new project has no such file on its
+// target before its first pull request is merged.
+function heldVersion(
+  repo: string,
+  baseRef: string,
+  versionFile: VersionFile,
+): string {
+  const file = `${baseRef}:${versionFile}`;
+  if (git(repo, ['ls-tree', '--name-only', baseRef, versionFile]) === '') {
+    return '0.0.0';
+  }
+  const text = git(repo, ['show', file]);
+  return versionFile === 'VERSION'
+    ? parseVersion(text).join('.')
+    : parseManifest(text).version;
+}
+
 // The version a pull request is raised from: the higher of the package version on the
 // target branch and the highest release tag vX.Y.Z that branch holds. Both are read because
 // either can be behind: a version that was never released must not be lowered by an older
@@ -113,11 +130,7 @@ function baseVersion(
   baseRef: string,
   versionFile: VersionFile,
 ): string {
-  const text = git(repo, ['show', `${baseRef}:${versionFile}`]);
-  const held =
-    versionFile === 'VERSION'
-      ? parseVersion(text).join('.')
-      : parseManifest(text).version;
+  const held = heldVersion(repo, baseRef, versionFile);
   const tags = git(repo, ['tag', '--list', 'v*', '--merged', baseRef]).split(
     '\n',
   );

@@ -187,6 +187,13 @@ describe('wantedVersion', () => {
     );
   });
 
+  it('counts from 0.0.0 on a target that has no version file yet', () => {
+    git(repo, ['rm', '-q', 'package.json', 'package-lock.json']);
+    commitAll(repo, 'Nothing yet');
+
+    assert.equal(wantedVersion({ ...TARGET, repo, scope: 'minor' }), '0.1.0');
+  });
+
   it('leaves out a tag that the target branch does not hold', () => {
     git(repo, ['checkout', '-q', '-b', 'other']);
     write(repo, 'b.txt', 'b\n');
