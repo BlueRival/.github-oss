@@ -249,12 +249,18 @@ jobs:
       # with the token of the workflow, which lasts as long as the job. A required check that
       # failed in this turn ends it; a cancelled one waits, because the care stage may run it again.
       # A failure from an earlier turn, which GitHub still shows when this turn pushed no new
-      # commit, is run again once (merge-rules.mts).
+      # commit, is run again once (merge-rules.mts). When all that is missing is an outside
+      # check that never reported, because its app missed the commit, the pull request is closed
+      # and reopened, so the app reads it again (outside-rules.mts). The bot does that: after a
+      # reopen with the token of the workflow, GitHub holds the workflows for a person's approval.
+      # A pull request of Dependabot is left open: to Dependabot, a close says that nobody wants
+      # the update.
       - name: Wait for the required checks
         id: wait
         if: steps.version.outputs.tip
         env:
           GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ steps.bot.outputs.token }}
           PULL_REQUEST: ${{ steps.version.outputs.number }}
           TIP: ${{ steps.version.outputs.tip }}
           OLD: ${{ steps.pr.outputs.old }}
@@ -264,6 +270,8 @@ jobs:
           TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
           rerun=false
+          reopened=0
+          author="$(jq -r .author.login "$RUNNER_TEMP/pull-request.json")"
           # GitHub may report the head the queue pushed over (OLD) for a while after the
           # push. That is not a move: wait until it shows TIP, up to 30 reads.
           stale=0
@@ -305,7 +313,8 @@ jobs:
             # reports: both wait.
             checks="$(gh pr checks "$PULL_REQUEST" --repo "$REPO" --json name,bucket,startedAt,completedAt,link 2>/dev/null)" || true
             [ -n "$checks" ] || checks='[]'
-            readiness="$(REQUIRED="$required" CHECKS="$checks" SINCE="$SINCE" RERUN="$rerun" node "$TOOLS/merge-readiness.mts")"
+            readiness="$(REQUIRED="$required" CHECKS="$checks" SINCE="$SINCE" RERUN="$rerun" \
+              REOPENED="$reopened" node "$TOOLS/merge-readiness.mts")"
             case "$readiness" in
               ready | "ready without: "*)
                 missing="${readiness#ready}"
@@ -336,6 +345,15 @@ jobs:
                   gh run rerun "$run" --failed --repo "$REPO"
                 done
                 rerun=true
+                ;;
+              "reopen: "*)
+                reopened=$((reopened + 1))
+                if [ "$author" = app/dependabot ]; then
+                  echo "Never reported: ${readiness#reopen: }. Close and reopen the pull request by hand if it stays so."
+                else
+                  echo "Reopening the pull request: these checks never reported: ${readiness#reopen: }"
+                  GH_TOKEN="$BOT_TOKEN" bash "$TOOLS/reopen.sh" "$REPO" "$PULL_REQUEST"
+                fi
                 ;;
             esac
             sleep 20
