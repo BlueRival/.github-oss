@@ -237,6 +237,38 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.match(ran.stderr, /^CHECKS is not a list of checks:\n /u);
   });
 
+  it('release-time reports the time from the merge to npm against the limit', () => {
+    const ran = run('release-time.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        MERGED: '2026-12-23T07:00:00Z',
+        PUBLISHED: '2026-12-23T07:04:30.123Z',
+        MINUTES: '6',
+      },
+    });
+
+    assert.deepEqual(ran, {
+      status: 0,
+      stdout:
+        '::notice::The release, from the merge to npm, took 4.5 minutes. The limit in .github/pipeline.json can come down from 6 to 5 minutes.\n',
+      stderr: '',
+    });
+  });
+
+  it('release-time fails, and says why, when npm gave no time', () => {
+    const ran = run('release-time.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        MERGED: '2026-12-23T07:00:00Z',
+        PUBLISHED: '',
+        MINUTES: '6',
+      },
+    });
+
+    assert.equal(ran.status, 1);
+    assert.match(ran.stderr, /^MERGED, PUBLISHED or MINUTES is not valid:\n /u);
+  });
+
   it('publish-tag prints latest for a version above the latest on npm', () => {
     const ran = run('publish-tag.mts', [], {
       cwd: ANYWHERE,

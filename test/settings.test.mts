@@ -46,6 +46,7 @@ describe('settings.mts', () => {
       'codeql=["actions"]',
       'outside=[]',
       'minutes=',
+      'release_minutes=',
       'nightly=[]',
       'tell=[]',
     ]);

@@ -48,6 +48,11 @@ describe('parseSettings', () => {
       'real: needs "build"',
     ],
     [
+      'a release time limit without npm',
+      { ...SMALLEST, releaseTimeMinutes: 6 },
+      'releaseTimeMinutes: needs npm',
+    ],
+    [
       'a repository with a path',
       { ...SMALLEST, tell: ['other/website'] },
       'tell.0',

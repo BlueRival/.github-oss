@@ -1,11 +1,12 @@
 // Writes how long a CI run took into the summary of the run, and a warning or a notice with
 // the limit MINUTES, from .github/pipeline.json. JOBS is a JSON list of the completed jobs
-// of the run, each with its name and GitHub's times of it. See test-time-rules.mts.
+// of the run, each with its name and GitHub's times of it. See test-time-rules.mts and ratchet.mts.
 
 import { appendFileSync } from 'node:fs';
 import { z } from 'zod';
 import { parseWith } from './parse.mts';
-import { ratchetReport, testTime } from './test-time-rules.mts';
+import { ratchetReport } from './ratchet.mts';
+import { testTime } from './test-time-rules.mts';
 
 const MAX_TEXT = 1000;
 const MAX_JOBS = 256;
@@ -47,7 +48,7 @@ try {
     'JOBS is not a list of jobs',
   );
   const time = testTime(jobs);
-  const report = ratchetReport(time, input.MINUTES);
+  const report = ratchetReport('The tests', time.wallSeconds, input.MINUTES);
   console.log(`::${report.level}::${report.text}`);
   if (input.GITHUB_STEP_SUMMARY !== undefined) {
     appendFileSync(

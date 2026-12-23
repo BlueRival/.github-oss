@@ -28,6 +28,7 @@ try {
     codeql: ['actions', ...settings.codeql],
     outside: settings.outside,
     minutes: settings.testTimeMinutes ?? '',
+    release_minutes: settings.releaseTimeMinutes ?? '',
     nightly: settings.nightly,
     tell: settings.tell,
   };
