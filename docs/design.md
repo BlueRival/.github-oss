@@ -41,7 +41,7 @@ Each stage is a workflow of its own that `oss.yml` calls. GitHub counts a skippe
 
 A project names what it needs. A handler inside the stage knows how. The project does not know or care which handler is unusual.
 
-- **System**: Linux and macOS on each processor type, and FreeBSD in a virtual machine (`vmactions/freebsd-vm`). Others are added when a project needs them.
+- **System**: Linux on x64 and arm64, macOS on arm64, and FreeBSD in a virtual machine (`vmactions/freebsd-vm`). Others are added when a project needs them.
 - **Publish**: npm and GitHub release files. Not built yet: container registry, OS package site, Homebrew.
 - **Version file**: `package.json` or `VERSION`.
 
