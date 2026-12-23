@@ -3,6 +3,7 @@ import { describe, it } from 'vitest';
 import {
   type FinishedCheck,
   GROUP,
+  MOST_REOPENED,
   OUTSIDE,
   OUTSIDE_CHECKS,
   type OutsideCheck,
@@ -30,10 +31,16 @@ function check(
 
 const INSIDE = [check('Test'), check('Version', 'pass', SINCE)];
 
-function at(time: string, checks: readonly FinishedCheck[], since = SINCE) {
+// The queue reopened the pull request as often as it may, unless a test says otherwise.
+function at(
+  time: string,
+  checks: readonly FinishedCheck[],
+  { since = SINCE, reopened = MOST_REOPENED } = {},
+) {
   return readinessWithOutside(REQUIRED, checks, {
     since,
     rerun: false,
+    reopened,
     outside: ALL,
     now: Date.parse(`2026-12-21T${time}Z`),
   });
@@ -95,15 +102,17 @@ describe('readinessWithOutside', () => {
 
   it('counts the 15 minutes from the start of the turn when the other checks are older', () => {
     const checks = [...INSIDE, check(SOCKET)];
+    const LATER = { since: '2026-12-21T20:00:00Z' };
 
-    assert.equal(at('20:14:59', checks, '2026-12-21T20:00:00Z').state, 'wait');
-    assert.equal(at('20:15:00', checks, '2026-12-21T20:00:00Z').state, 'late');
+    assert.equal(at('20:14:59', checks, LATER).state, 'wait');
+    assert.equal(at('20:15:00', checks, LATER).state, 'late');
   });
 
   it('never merges on a list that requires nothing but the outside checks', () => {
     const readiness = readinessWithOutside([OUTSIDE_CHECKS], [], {
       since: SINCE,
       rerun: false,
+      reopened: 0,
       outside: ALL,
       now: Date.parse('2026-12-21T23:00:00Z'),
     });
@@ -115,12 +124,57 @@ describe('readinessWithOutside', () => {
     const readiness = readinessWithOutside(['Test'], [check('Test')], {
       since: SINCE,
       rerun: false,
+      reopened: 0,
       outside: ALL,
       now: Date.parse(TESTED),
     });
 
     assert.deepEqual(readiness, { state: 'ready' });
   });
+});
+
+describe('readinessWithOutside, on an outside check that never reported', () => {
+  const MISSING = [...INSIDE, check(SOCKET)];
+
+  it.each([
+    [0, '18:01:59', '18:02:00'],
+    [1, '18:03:59', '18:04:00'],
+    [2, '18:05:59', '18:06:00'],
+  ])(
+    'reopens after %i times only from its next moment',
+    (reopened, before, due) => {
+      assert.equal(at(before, MISSING, { reopened }).state, 'wait');
+      assert.deepEqual(at(due, MISSING, { reopened }), {
+        state: 'reopen',
+        missing: [outside(SONAR)],
+      });
+    },
+  );
+
+  it('only waits after the last time', () => {
+    assert.equal(at('18:19:59', MISSING, { reopened: 3 }).state, 'wait');
+  });
+
+  it.each([
+    ['one of our own has not reported', [check('Version'), check(SOCKET)]],
+    [
+      'one of our own is still running',
+      [check('Version'), check('Test', 'pending', ''), check(SOCKET)],
+    ],
+    [
+      'another outside check is still running',
+      [...INSIDE, check(SOCKET, 'pending', '')],
+    ],
+    [
+      'it is running itself',
+      [...INSIDE, check(SOCKET), check(SONAR, 'pending', '')],
+    ],
+  ])(
+    'waits while %s, because a reopen starts every check again',
+    (_, checks) => {
+      assert.equal(at('18:10:00', checks, { reopened: 0 }).state, 'wait');
+    },
+  );
 });
 
 function part(id: string, name: string, status: string, group?: string) {

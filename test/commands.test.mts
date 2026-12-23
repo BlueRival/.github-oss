@@ -50,6 +50,7 @@ function readiness(checks: readonly FinishedCheck[]): Ran {
       CHECKS: JSON.stringify(checks),
       SINCE: '2026-12-21T18:00:00Z',
       RERUN: 'false',
+      REOPENED: '0',
       OUTSIDE: '["sonarcloud","socket"]',
     },
   });
@@ -205,6 +206,7 @@ describe('a release script that reads no repository, run as a command', () => {
         CHECKS: '[]',
         SINCE: 'today',
         RERUN: 'false',
+        REOPENED: '0',
         OUTSIDE: '["sonarcloud","socket"]',
       },
     });
@@ -213,7 +215,7 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.equal(ran.stdout, '');
     assert.match(
       ran.stderr,
-      /^REQUIRED, CHECKS, SINCE, RERUN or OUTSIDE is not valid:\n /u,
+      /^REQUIRED, CHECKS, SINCE, RERUN, REOPENED or OUTSIDE is not valid:\n /u,
     );
   });
 
@@ -225,6 +227,7 @@ describe('a release script that reads no repository, run as a command', () => {
         CHECKS: '{"name":"Test"}',
         SINCE: '2026-12-21T18:00:00Z',
         RERUN: 'false',
+        REOPENED: '0',
         OUTSIDE: '["sonarcloud","socket"]',
       },
     });
