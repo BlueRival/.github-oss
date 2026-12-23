@@ -171,6 +171,7 @@ jobs:
           BY: ${{ steps.approved.outputs.by }}
           HEAD_BRANCH: ${{ steps.pr.outputs.head }}
           BASE_BRANCH: ${{ steps.pr.outputs.base }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           OLD: ${{ steps.pr.outputs.old }}
           FORK: ${{ steps.pr.outputs.fork }}
         run: |
@@ -189,7 +190,7 @@ jobs:
           fi
           git fetch -q --tags origin
           # The settings of the target branch, never those of the pull request.
-          git show "$BASE_REF:.github/pipeline.json" | node "$TOOLS/settings.mts" > "$RUNNER_TEMP/settings"
+          bash "$TOOLS/target-settings.sh" "$BASE_REF" "origin/$DEFAULT_BRANCH" | node "$TOOLS/settings.mts" > "$RUNNER_TEMP/settings"
           VERSION_FILE="$(sed -n 's/^version_file=//p' "$RUNNER_TEMP/settings")"
           export VERSION_FILE
           grep '^outside=' "$RUNNER_TEMP/settings" >> "$GITHUB_OUTPUT"
