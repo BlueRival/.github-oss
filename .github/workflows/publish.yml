@@ -39,6 +39,7 @@ jobs:
       publish: ${{ steps.read.outputs.publish }}
       tell: ${{ steps.read.outputs.tell }}
       package: ${{ steps.order.outputs.package }}
+      head: ${{ steps.merge.outputs.head }}
       npm_tag: ${{ steps.order.outputs.npm_tag }}
       latest: ${{ steps.newest.outputs.latest }}
     steps:
@@ -67,6 +68,7 @@ jobs:
             exit 1
           fi
       - name: The tag is the merge commit of a pull request into a release branch
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -79,8 +81,11 @@ jobs:
           candidates='[]'
           for base in main "main_v$major"; do
             gh api "repos/$REPO/branches/$base" > /dev/null 2>&1 || continue
-            pulls="$(gh api "repos/$REPO/commits/$commit/pulls" \
-              --jq '[.[] | {number, base: .base.ref} + if .merge_commit_sha then {mergeCommit: .merge_commit_sha} else {} end]')"
+            merged="$("$TOOLS/merged-pulls.sh" "$REPO" "$base" "$commit")"
+            pulls="$(jq -c 'map(del(.head))' <<< "$merged")"
+            if [ "$pulls" != '[]' ]; then
+              echo "head=$(jq -r '.[0].head' <<< "$merged")" >> "$GITHUB_OUTPUT"
+            fi
             status="$(gh api "repos/$REPO/compare/$base...$commit" --jq .status)"
             candidates="$(jq -c --arg base "$base" --arg status "$status" --argjson pulls "$pulls" \
               '. + [{base: $base, status: $status, pulls: $pulls}]' <<< "$candidates")"
@@ -133,7 +138,6 @@ jobs:
     permissions:
       contents: read
       actions: read # the runs of the checks and their files
-      pull-requests: read # the pull request that the tag merged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,14 +167,15 @@ jobs:
           REPO: ${{ github.repository }}
           CALLER: ${{ github.workflow_ref }}
           BUILD: ${{ needs.source.outputs.build }}
+          # The last commit of the pull request that the tag merged.
+          HEAD: ${{ needs.source.outputs.head }}
         run: |
           stop() {
             echo "::error::Not released. $1"
             exit 1
           }
           sha="$(git rev-parse HEAD)"
-          head="$(gh api "repos/$REPO/commits/$sha/pulls" \
-            --jq ".[] | select(.merge_commit_sha == \"$sha\") | .head.sha" | head -n 1)"
+          head="$HEAD"
           [ -n "$head" ] || stop "No pull request merged as $sha."
           tree="$(gh api "repos/$REPO/git/commits/$sha" --jq .tree.sha)"
           head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)"
