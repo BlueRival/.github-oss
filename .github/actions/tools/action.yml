@@ -1,0 +1,22 @@
+name: Tools
+description: Node.js and the scripts of this repository, at the commit of the running workflow
+outputs:
+  scripts:
+    description: The folder of the scripts
+    value: ${{ steps.where.outputs.scripts }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 26
+        package-manager-cache: false
+    # The scripts check what they read with zod, their one package. No script of a package runs.
+    - id: where
+      shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+      run: |
+        root="$(realpath "$ACTION/../../..")"
+        npm ci --prefix "$root" --omit=dev --ignore-scripts --no-audit --no-fund
+        echo "scripts=$root/scripts" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,48 @@
+name: Description
+
+# Every pull request states the scope of its change and its change log entries in its
+# description. This reads both, and shows the version a merge now would get.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  passed:
+    name: Passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Text that anyone can write: it reaches the scripts in the environment and never in a
+      # command line. A dependency bot cannot fill in the fields: its update is a revision,
+      # with one entry made of its title.
+      BODY: ${{ github.event.pull_request.body }}
+      DEFAULT_SCOPE: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && 'revision' || '' }}
+      DEFAULT_ENTRY: >-
+        ${{ github.event.pull_request.user.login == 'dependabot[bot]' && format('Internal: {0}', github.event.pull_request.title) || '' }}
+      BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+    steps:
+      # The version counts from the release tags that the target branch holds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: The scope, the change log and the version of the next release
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+        run: |
+          scope="$(node "$TOOLS/change-scope.mts")"
+          echo "change_scope: $scope"
+          # The first pull request that adds the settings has none to read on its target.
+          VERSION_FILE=package.json
+          if [ -f .github/pipeline.json ]; then
+            node "$TOOLS/settings.mts" < .github/pipeline.json > "$RUNNER_TEMP/settings"
+            VERSION_FILE="$(sed -n 's/^version_file=//p' "$RUNNER_TEMP/settings")"
+          fi
+          export VERSION_FILE
+          node "$TOOLS/set-version.mts" --preview "$scope"

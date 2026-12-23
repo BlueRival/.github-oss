@@ -6,11 +6,11 @@ A project is only configuration. The order of the steps, the permissions, the ve
 
 ## What a project holds
 
-| File | What it is |
-|---|---|
-| `.github/workflows/release.yml` | The caller. The same in every project of an organization: the events that start it, the most access it may have, and the secrets it passes by name. |
-| `.github/pipeline.json` | The settings. The only file that differs between projects. Checked against a schema before anything runs. |
-| `.github/hooks/<point>/action.yml` | Optional. A custom step at a fixed point. |
+| File                               | What it is                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/release.yml`    | The caller. The same in every project of an organization: the events that start it, the most access it may have, and the secrets it passes by name. |
+| `.github/pipeline.json`            | The settings. The only file that differs between projects. Checked against a schema before anything runs.                                           |
+| `.github/hooks/<point>/action.yml` | Optional. A custom step at a fixed point.                                                                                                           |
 
 OpenSSF Scorecard keeps its own workflow file in each project, because Scorecard restricts the workflow that publishes its results.
 
@@ -18,21 +18,21 @@ The caller is named `release.yml` because npm checks the name of the calling fil
 
 ## Where values come from
 
-| Value | Place |
-|---|---|
-| Commands, versions and systems to test on, where to publish | `pipeline.json` |
-| Facts about the organization, such as the id of the release bot | Organization or repository variables |
-| Keys | Secrets of each repository, never of the organization, passed by name. npm needs none: it trusts the calling workflow. |
+| Value                                                           | Place                                                                                                                  |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Commands, versions and systems to test on, where to publish     | `pipeline.json`                                                                                                        |
+| Facts about the organization, such as the id of the release bot | Organization or repository variables                                                                                   |
+| Keys                                                            | Secrets of each repository, never of the organization, passed by name. npm needs none: it trusts the calling workflow. |
 
 ## Stages
 
-| Stage | What it does | Keys |
-|---|---|---|
-| Check | Reads the settings. Checks the description of the pull request. Runs the project's check, test and build commands. Runs the built package on each system. Scans for known vulnerabilities, with CodeQL, and for risky new dependencies. Compares health numbers. Ends in one result, `Passed`, which fails when a job failed or did not run. | None |
-| Queue | Confirms that an admin approved the head commit. Takes one pull request at a time and drops none. Puts it on top of main, sets the next version, writes the change log, waits for the required checks and merges. | Release bot |
-| Tag | Tags the merge commit with its version. | Release bot |
-| Release | Proves that the tag is a merge into main, or into the branch of its older major version, and follows a published version. Signs, records provenance, publishes, reads the version back, makes the GitHub release and tells other repositories. | Only in the publishing jobs |
-| Care | Retries after a machine failure. Opens an issue when a run fails. Runs the project's nightly commands, and opens a pull request when they changed a file. | Release bot, only to open the pull request |
+| Stage   | What it does                                                                                                                                                                                                                                                                                                                                 | Keys                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Check   | Reads the settings. Checks the description of the pull request. Runs the project's check, test and build commands. Runs the built package on each system. Scans for known vulnerabilities, with CodeQL, and for risky new dependencies. Compares health numbers. Ends in one result, `Passed`, which fails when a job failed or did not run. | None                                       |
+| Queue   | Confirms that an admin approved the head commit. Takes one pull request at a time and drops none. Puts it on top of main, sets the next version, writes the change log, waits for the required checks and merges.                                                                                                                            | Release bot                                |
+| Tag     | Tags the merge commit with its version.                                                                                                                                                                                                                                                                                                      | Release bot                                |
+| Release | Proves that the tag is a merge into main, or into the branch of its older major version, and follows a published version. Signs, records provenance, publishes, reads the version back, makes the GitHub release and tells other repositories.                                                                                               | Only in the publishing jobs                |
+| Care    | Retries after a machine failure. Opens an issue when a run fails. Runs the project's nightly commands, and opens a pull request when they changed a file.                                                                                                                                                                                    | Release bot, only to open the pull request |
 
 ## One abstraction per kind of thing
 
