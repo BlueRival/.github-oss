@@ -1,0 +1,59 @@
+name: Tag
+
+# When a release branch moves, its version is tagged. The tag starts the release.
+on:
+  workflow_call:
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Tag the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A tag made with the token of the workflow itself would not start the release. The bot's
+      # token does.
+      - name: Bot token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$(jq -r .version .github/pipeline.json)" = VERSION ]; then
+            version="$(cat VERSION)"
+          else
+            version="$(jq -r .version package.json)"
+          fi
+          tag="v$version"
+          tagged() { gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha 2>/dev/null; }
+          if ! existing="$(tagged)"; then
+            if gh api "repos/$REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" --silent; then
+              echo "Tagged $SHA as $tag."
+              exit 0
+            fi
+            existing="$(tagged)"
+          fi
+          if [ "$existing" = "$SHA" ]; then
+            echo "$tag already points at this commit."
+            exit 0
+          fi
+          # Every change raises the version, so this means a change reached the branch without
+          # the rules. It must not be released under a number that is already taken.
+          echo "::error::$tag exists on another commit; this commit did not raise the version."
+          exit 1

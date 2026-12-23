@@ -1,0 +1,94 @@
+name: Nightly
+
+# The scheduled commands of a project. The files they change become one pull request, which
+# goes through the same checks and the same queue as every other change.
+on:
+  workflow_call:
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Commands
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      changed: ${{ steps.commands.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: hashFiles('.github/hooks/before-nightly/action.yml') != ''
+        uses: ./.github/hooks/before-nightly
+      - name: The nightly commands of the project
+        id: commands
+        run: |
+          mapfile -t commands < <(jq -r '.nightly // [] | .[]' .github/pipeline.json)
+          if [ "${#commands[@]}" = 0 ]; then
+            echo "This project has none."
+          else
+            bash -euo pipefail -c "$(jq -r '.setup // "true"' .github/pipeline.json)"
+            for command in "${commands[@]}"; do
+              echo "::group::$command"
+              bash -euo pipefail -c "$command"
+              echo "::endgroup::"
+            done
+          fi
+          git add -A
+          git diff --cached --binary > "$RUNNER_TEMP/nightly.patch"
+          if [ -s "$RUNNER_TEMP/nightly.patch" ]; then changed=true; else changed=false; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - if: hashFiles('.github/hooks/after-nightly/action.yml') != ''
+        uses: ./.github/hooks/after-nightly
+      - if: steps.commands.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly
+          path: ${{ runner.temp }}/nightly.patch
+          retention-days: 1
+
+  # The key is in a job of its own, which runs no code of the project.
+  propose:
+    name: Pull request with the changes
+    needs: run
+    if: needs.run.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Bot token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.bot.outputs.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly
+          path: ${{ runner.temp }}/nightly
+      - name: Open the pull request, or renew the one that is open
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          REPO: ${{ github.repository }}
+          BOT_NAME: ${{ steps.bot.outputs.app-slug }}[bot]
+        run: |
+          git apply --index "$RUNNER_TEMP/nightly/nightly.patch"
+          bot_id="$(gh api "/users/$BOT_NAME" --jq .id)"
+          git -c user.name="$BOT_NAME" -c user.email="$bot_id+$BOT_NAME@users.noreply.github.com" \
+            commit -q -m "Update what the nightly commands write"
+          git push --force origin HEAD:refs/heads/nightly
+          open="$(gh pr list --repo "$REPO" --head nightly --state open --json number --jq length)"
+          if [ "$open" = 0 ]; then
+            printf '%s\n' '## Change log' '' '- Internal: updated the files that the nightly commands write.' \
+              '' '## Change scope' '' 'change_scope: revision' > "$RUNNER_TEMP/body.md"
+            gh pr create --repo "$REPO" --head nightly --title "Update what the nightly commands write" \
+              --body-file "$RUNNER_TEMP/body.md"
+          fi

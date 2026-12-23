@@ -1,0 +1,134 @@
+name: OSS
+
+# The one workflow that a project calls. Each stage is a workflow of its own, and that is not
+# only for reading: GitHub counts a skipped job as passed. A check that a merge requires is
+# therefore inside its stage, where it does not exist at all until the stage runs.
+on:
+  workflow_call:
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY:
+        description: The key of the release bot. Pull requests of forks do not get it.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  description:
+    name: Description
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/description.yml
+
+  # Not when only the description was edited: the code is the same. A new push cancels the run
+  # of the commit it replaces, because only the newest commit can be merged.
+  check:
+    name: Check
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    concurrency:
+      group: check-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read # the times of the jobs and the last releases, for the health numbers
+      id-token: write # proves to Codecov which repository sends the coverage
+      security-events: write # stores what CodeQL finds
+    uses: ./.github/workflows/check.yml
+
+  # On main and on a schedule: the base that CodeQL compares a pull request with, and
+  # vulnerabilities that became known without a change here.
+  scan:
+    name: Scan
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && github.ref_type == 'branch')
+    permissions:
+      contents: read
+      security-events: write # stores what CodeQL finds
+    uses: ./.github/workflows/scan.yml
+
+  # An approval runs the workflow file of the pull request, so it gets no key and only asks for
+  # a run of the default branch's file. GitHub gives a fork's pull request no right to ask: an
+  # admin adds the label "release" there.
+  approved:
+    name: Approved
+    if: >-
+      github.event_name == 'pull_request_review' && github.event.review.state == 'approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # starts the run of the queue
+    steps:
+      - name: Ask for the release queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CALLER: ${{ github.workflow_ref }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          file="${CALLER%%@*}"
+          gh workflow run "${file##*/}" --repo "$REPO" --ref "$BRANCH" -f "pull_request=$PULL_REQUEST"
+
+  queue:
+    name: Queue
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.pull_request != '') ||
+      (github.event_name == 'pull_request_target' && github.event.action == 'labeled' &&
+      github.event.label.name == 'release')
+    permissions:
+      contents: read
+      statuses: write # the checks "Version" and "Outside checks"
+      checks: read # waiting for the required checks
+      actions: write # runs again the required checks that failed before this turn
+      pull-requests: write # reading the pull request while it waits, and taking the label off
+      issues: write # the issue about a merge without an outside check
+    uses: ./.github/workflows/queue.yml
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  tag:
+    name: Tag
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    uses: ./.github/workflows/tag.yml
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  release:
+    name: Release
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '')
+    permissions:
+      contents: write # creates the GitHub release
+      actions: read # the runs of the checks and their packages
+      pull-requests: read # the pull request that the tag merged
+      id-token: write # proves to npm and to Sigstore which workflow is publishing
+      attestations: write # stores the build provenance
+      security-events: write # when the checks have to run again
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: ${{ github.event.inputs.tag || github.ref_name }}
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  nightly:
+    name: Nightly
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/nightly.yml
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+  # Runs once every other stage has ended, and only when one failed, or when it was asked to
+  # start another run again.
+  care:
+    name: Care
+    needs: [description, check, scan, queue, tag, release, nightly]
+    if: >-
+      !cancelled() && (contains(needs.*.result, 'failure') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.retry != ''))
+    permissions:
+      contents: read
+      checks: read # why GitHub ended a job
+      actions: write # starts the failed jobs again
+      issues: write # the issue about a failed run
+    uses: ./.github/workflows/care.yml

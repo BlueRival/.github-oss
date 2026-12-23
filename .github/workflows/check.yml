@@ -1,0 +1,276 @@
+name: Check
+
+# Everything that says whether the code is good. No job here holds a key: they run the
+# commands of the project. The last job, Passed, is the one check that a merge requires.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The tag to check. Empty for the commit the workflow runs for.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      setup: ${{ steps.read.outputs.setup }}
+      check: ${{ steps.read.outputs.check }}
+      test: ${{ steps.read.outputs.test }}
+      coverage: ${{ steps.read.outputs.coverage }}
+      build: ${{ steps.read.outputs.build }}
+      files: ${{ steps.read.outputs.files }}
+      real: ${{ steps.read.outputs.real }}
+      left_out: ${{ steps.read.outputs.left_out }}
+      minutes: ${{ steps.read.outputs.minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Read .github/pipeline.json
+        id: read
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+          DRAFT: ${{ github.event.pull_request.draft || false }}
+        run: |
+          node "$TOOLS/settings.mts" < .github/pipeline.json > "$RUNNER_TEMP/settings"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/settings"
+
+  check:
+    name: Code
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - if: hashFiles('.github/hooks/before-check/action.yml') != ''
+        uses: ./.github/hooks/before-check
+      - if: hashFiles('.nvmrc') != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # Every command runs, also after one failed, so one run shows every fault.
+      - name: The checks of the project
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETUP: ${{ needs.plan.outputs.setup }}
+          COMMANDS: ${{ needs.plan.outputs.check }}
+        run: |
+          bash -euo pipefail -c "$SETUP"
+          mapfile -t commands < <(jq -r '.[]' <<< "$COMMANDS")
+          failed=0
+          for command in "${commands[@]}"; do
+            echo "::group::$command"
+            if ! bash -euo pipefail -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::Failed: $command"
+              failed=1
+              continue
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - if: hashFiles('.github/hooks/after-check/action.yml') != ''
+        uses: ./.github/hooks/after-check
+
+  test:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.test) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - if: hashFiles('.github/hooks/before-test/action.yml') != ''
+        uses: ./.github/hooks/before-test
+      - uses: $/.github/actions/run
+        with:
+          command: ${{ matrix.run }}
+          setup: ${{ needs.plan.outputs.setup }}
+          node: ${{ matrix.node }}
+          freebsd: ${{ matrix.freebsd }}
+      - if: hashFiles('.github/hooks/after-test/action.yml') != ''
+        uses: ./.github/hooks/after-test
+      # One place sends its coverage: the first one of the settings.
+      - if: needs.plan.outputs.coverage != '' && strategy.job-index == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: ${{ needs.plan.outputs.coverage }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # In a job of its own: only here can a token be made that proves to Codecov which repository
+  # this is, and no code of the project runs here. An outage of Codecov holds up no merge, so
+  # Passed does not wait for it.
+  coverage:
+    name: Coverage to Codecov
+    needs: [plan, test]
+    if: needs.plan.outputs.coverage != '' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # proves to Codecov which repository sends the coverage
+    steps:
+      # Codecov matches the files of the report with the files of the repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+      # A pull request from a fork gets no such token, and Codecov takes its report without one.
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+          directory: ${{ runner.temp }}/coverage
+          fail_ci_if_error: true
+
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.build != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - if: hashFiles('.github/hooks/before-build/action.yml') != ''
+        uses: ./.github/hooks/before-build
+      # The latest LTS version of Node.js there is, whatever .nvmrc says. From the day a newer
+      # one exists, this fails until the project has moved to it.
+      - if: hashFiles('.nvmrc') != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          package-manager-cache: false
+      - name: .nvmrc names the latest LTS version of Node.js
+        if: hashFiles('.nvmrc') != ''
+        run: test "$(cat .nvmrc)" = "$(node --print 'process.versions.node.split(".")[0]')"
+      - name: Build what is published
+        env:
+          SETUP: ${{ needs.plan.outputs.setup }}
+          COMMAND: ${{ needs.plan.outputs.build }}
+        run: |
+          bash -euo pipefail -c "$SETUP"
+          bash -euo pipefail -c "$COMMAND"
+      - if: hashFiles('.github/hooks/after-build/action.yml') != ''
+        uses: ./.github/hooks/after-build
+      # The release compares its own build with this one, byte for byte.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ needs.plan.outputs.files }}
+          if-no-files-found: error
+          retention-days: 3
+
+  real:
+    name: ${{ matrix.name }}
+    needs: [plan, build]
+    if: needs.plan.outputs.real != '[]'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.real) }}
+    steps:
+      # The tests of the commit of the workflow, so an older package is tested by the newest
+      # tests.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      # Nothing is installed first: the command gets only what a user of the package gets.
+      - uses: $/.github/actions/run
+        with:
+          command: ${{ matrix.run }}
+          node: ${{ matrix.node }}
+          freebsd: ${{ matrix.freebsd }}
+
+  scan:
+    name: Scan
+    permissions:
+      contents: read
+      security-events: write # stores what CodeQL finds
+    uses: ./.github/workflows/scan.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  # Always runs: a result that was skipped would count as passed.
+  passed:
+    name: Passed
+    needs: [plan, check, test, build, real, scan]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Every job passed
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+          NEEDS: ${{ toJSON(needs) }}
+          LEFT_OUT: ${{ needs.plan.outputs.left_out || '[]' }}
+        run: node "$TOOLS/passed.mts"
+
+  # How long this run took against the limit of the settings. Over it is a warning, never a
+  # failure: how long a run waits for machines depends on GitHub, not on the code.
+  time:
+    name: Test time
+    needs: [plan, passed]
+    if: ${{ !cancelled() && needs.plan.outputs.minutes != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: read # the times of the jobs of this run
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Measure
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          MINUTES: ${{ needs.plan.outputs.minutes }}
+        run: |
+          JOBS="$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.completed_at != null) | {name, createdAt: .created_at, startedAt: .started_at, completedAt: .completed_at}' |
+            jq -sc .)"
+          export JOBS
+          node "$TOOLS/test-time.mts"

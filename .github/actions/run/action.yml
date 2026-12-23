@@ -1,0 +1,55 @@
+name: Run
+description: Runs one command of a project on the system and the version of Node.js that the job is for
+inputs:
+  command:
+    description: The command
+    required: true
+  setup:
+    description: The command that gets the checkout ready
+    default: 'true'
+  node:
+    description: The version of Node.js. Empty for the one .nvmrc names, and none without that file.
+    default: ''
+  freebsd:
+    description: The FreeBSD release, or empty on every other system
+    default: ''
+runs:
+  using: composite
+  steps:
+    - if: inputs.freebsd == '' && inputs.node != ''
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node }}
+        package-manager-cache: false
+    - if: inputs.freebsd == '' && inputs.node == '' && hashFiles('.nvmrc') != ''
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        package-manager-cache: false
+    - if: inputs.freebsd == ''
+      shell: bash
+      env:
+        SETUP: ${{ inputs.setup }}
+        COMMAND: ${{ inputs.command }}
+        NODE: ${{ inputs.node }}
+      run: |
+        bash -euo pipefail -c "$SETUP"
+        bash -euo pipefail -c "$COMMAND"
+    # GitHub has no BSD runners, so FreeBSD runs in a virtual machine on a Linux runner.
+    - if: inputs.freebsd != ''
+      uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+      env:
+        SETUP: ${{ inputs.setup }}
+        COMMAND: ${{ inputs.command }}
+        NODE: ${{ inputs.node }}
+      with:
+        release: ${{ inputs.freebsd }}
+        copyback: false
+        envs: SETUP COMMAND NODE
+        # Without PKG_RWHICH_DATABASE=NO, pkg fetches a list of every file of every package,
+        # which takes about a minute and which only pkg rwhich reads.
+        prepare: env PKG_RWHICH_DATABASE=NO pkg install -y git ${{ inputs.node != '' && format('node{0} npm-node{0}', inputs.node) || '' }}
+        run: |
+          set -e
+          sh -e -c "$SETUP"
+          sh -e -c "$COMMAND"
