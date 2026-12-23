@@ -122,9 +122,9 @@ jobs:
           if [ "$newest" = "$TAG" ]; then latest=true; else latest=false; fi
           echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
 
-  # The merge required every check on the pull request's last commit. When the tag has the same
-  # code, and builds the same files byte for byte as the ones that were tested, the checks are
-  # not repeated. In every other case they run again.
+  # The merge required every check on the pull request's last commit. Only what those checks
+  # tested is released: the tag must have the same code, and build the same files, byte for byte.
+  # When the files are gone or differ, this fails and says how to make them again.
   tested:
     name: Tested before the merge
     needs: source
@@ -134,8 +134,6 @@ jobs:
       contents: read
       actions: read # the runs of the checks and their files
       pull-requests: read # the pull request that the tag merged
-    outputs:
-      tested: ${{ steps.same.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,18 +164,17 @@ jobs:
           CALLER: ${{ github.workflow_ref }}
           BUILD: ${{ needs.source.outputs.build }}
         run: |
-          tested() {
-            echo "tested=$1" >> "$GITHUB_OUTPUT"
-            echo "$2"
-            exit 0
+          stop() {
+            echo "::error::Not released. $1"
+            exit 1
           }
           sha="$(git rev-parse HEAD)"
           head="$(gh api "repos/$REPO/commits/$sha/pulls" \
             --jq ".[] | select(.merge_commit_sha == \"$sha\") | .head.sha" | head -n 1)"
-          [ -n "$head" ] || tested false "No pull request merged as $sha."
+          [ -n "$head" ] || stop "No pull request merged as $sha."
           tree="$(gh api "repos/$REPO/git/commits/$sha" --jq .tree.sha)"
           head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)"
-          [ "$tree" = "$head_tree" ] || tested false "$sha does not have the code of $head."
+          [ "$tree" = "$head_tree" ] || stop "$sha does not have the code of $head."
           file="${CALLER%%@*}"
           runs="$(gh run list --repo "$REPO" --workflow "${file##*/}" --commit "$head" --event pull_request \
             --json databaseId --jq '.[].databaseId')"
@@ -186,19 +183,24 @@ jobs:
             passed="$(gh api "repos/$REPO/actions/runs/$run/jobs" --paginate \
               --jq '.jobs[] | select(.name | endswith("Check / Passed")) | .conclusion')"
             [ "$passed" = success ] || continue
-            [ -n "$BUILD" ] || tested true "The checks of run $run passed on $head, which has the same code."
+            if [ -z "$BUILD" ]; then
+              echo "The checks of run $run passed on $head, which has the same code."
+              exit 0
+            fi
+            again="Run its checks again, then this release: gh run rerun $run --repo $REPO"
             there="$RUNNER_TEMP/tested-$run"
-            gh run download "$run" --repo "$REPO" --name package --dir "$there" || continue
-            same=true
+            gh run download "$run" --repo "$REPO" --name package --dir "$there" ||
+              stop "The files of run $run are gone. $again"
             while IFS= read -r -d '' each; do
-              cmp "$each" "./${each#"$there"/}" || same=false
+              cmp "$each" "./${each#"$there"/}" || stop "The files differ from the ones run $run tested. $again"
             done < <(find "$there" -type f -print0)
-            [ "$same" = true ] || tested false "The files differ from the ones of run $run."
-            tested true "The checks of run $run passed on $head, which has the same code and builds the same files."
+            echo "The checks of run $run passed on $head, which has the same code and builds the same files."
+            exit 0
           done
-          tested false "No run of the checks passed on $head, or its files are gone."
+          stop "No run of the checks passed on $head."
       # The files that were tested, byte for byte.
-      - if: steps.same.outputs.tested == 'true' && needs.source.outputs.build != ''
+      - if: needs.source.outputs.build != ''
+        name: Keep the tested files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
@@ -206,26 +208,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  check:
-    name: Check
-    needs: [source, tested]
-    # Also when the job above failed: then nothing says that the code was tested.
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.tested.outputs.tested != 'true' }}
-    permissions:
-      contents: read
-      actions: read
-      id-token: write # the job for the coverage names it, and does not run here
-      security-events: write # stores what CodeQL finds
-    uses: ./.github/workflows/check.yml
-    with:
-      ref: refs/tags/${{ inputs.tag }}
-
   ready:
     name: Ready to publish
-    needs: [source, tested, check]
-    if: >-
-      !cancelled() && needs.source.result == 'success' &&
-      (needs.check.result == 'success' || needs.tested.outputs.tested == 'true')
+    needs: [source, tested]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -274,7 +259,6 @@ jobs:
     name: Publish to npm
     needs: [source, ready]
     if: >-
-      !cancelled() && needs.ready.result == 'success' &&
       contains(fromJSON(needs.source.outputs.publish), 'npm')
     runs-on: ubuntu-latest
     timeout-minutes: 30

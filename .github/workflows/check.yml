@@ -4,11 +4,6 @@ name: Check
 # commands of the project. The last job, Passed, is the one check that a merge requires.
 on:
   workflow_call:
-    inputs:
-      ref:
-        description: The tag to check. Empty for the commit the workflow runs for.
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -31,7 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: $/.github/actions/tools
         id: tools
@@ -55,7 +49,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - if: hashFiles('.github/hooks/before-check/action.yml') != ''
         uses: ./.github/hooks/before-check
@@ -105,7 +98,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - if: hashFiles('.github/hooks/before-test/action.yml') != ''
         uses: ./.github/hooks/before-test
@@ -163,7 +155,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - if: hashFiles('.github/hooks/before-build/action.yml') != ''
         uses: ./.github/hooks/before-build
@@ -192,7 +183,8 @@ jobs:
           name: package
           path: ${{ needs.plan.outputs.files }}
           if-no-files-found: error
-          retention-days: 3
+          # As long as GitHub lets a run be started again.
+          retention-days: 30
 
   real:
     name: ${{ matrix.name }}
@@ -205,8 +197,6 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.real) }}
     steps:
-      # The tests of the commit of the workflow, so an older package is tested by the newest
-      # tests.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -226,8 +216,6 @@ jobs:
       contents: read
       security-events: write # stores what CodeQL finds
     uses: ./.github/workflows/scan.yml
-    with:
-      ref: ${{ inputs.ref }}
 
   # Always runs: a result that was skipped would count as passed.
   passed:

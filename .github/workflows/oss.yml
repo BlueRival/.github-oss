@@ -104,7 +104,6 @@ jobs:
       pull-requests: read # the pull request that the tag merged
       id-token: write # proves to npm and to Sigstore which workflow is publishing
       attestations: write # stores the build provenance
-      security-events: write # when the checks have to run again
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}

@@ -320,7 +320,16 @@ export function main(
 if (import.meta.main) {
   try {
     const call = { repo: process.cwd(), now: new Date() };
-    console.log(main(process.argv.slice(2), process.env, call));
+    // Only these variables, read by name: the rest of the environment may hold secrets.
+    const environment = {
+      BASE_REF: process.env['BASE_REF'],
+      BODY: process.env['BODY'],
+      BOT_EMAIL: process.env['BOT_EMAIL'],
+      BOT_NAME: process.env['BOT_NAME'],
+      DEFAULT_ENTRY: process.env['DEFAULT_ENTRY'],
+      VERSION_FILE: process.env['VERSION_FILE'],
+    };
+    console.log(main(process.argv.slice(2), environment, call));
   } catch (caught) {
     if (!(caught instanceof Error)) {
       throw caught;

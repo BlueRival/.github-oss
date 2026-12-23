@@ -3,11 +3,6 @@ name: Scan
 # Known vulnerabilities, faults that CodeQL finds, and dependencies that a pull request adds.
 on:
   workflow_call:
-    inputs:
-      ref:
-        description: The tag to scan. Empty for the commit the workflow runs for.
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -23,7 +18,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: $/.github/actions/tools
         id: tools
@@ -47,7 +41,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       # Reads the lock file only: every dependency, also those used only to develop and build.
       - run: npm audit --package-lock-only --audit-level=moderate
@@ -67,7 +60,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
