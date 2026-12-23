@@ -1,0 +1,25 @@
+{
+  "name": "github-oss",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The scripts of the shared release workflow, and their tests",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
