@@ -1,5 +1,5 @@
 // Reads .github/pipeline.json on stdin and prints what the workflow needs from it, one
-// name=value a line, in the form of GITHUB_OUTPUT. Lists are JSON. DRAFT is true for a draft
+// name=value a line, in the form of GITHUB_OUTPUT. Lists are JSON. PARTIAL is true for a draft
 // pull request.
 
 import { readFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { parseSettings, planOf } from './settings-rules.mts';
 
 try {
   const settings = parseSettings(JSON.parse(readFileSync(0, 'utf8')));
-  const plan = planOf(settings, process.env['DRAFT'] === 'true');
+  const plan = planOf(settings, process.env['PARTIAL'] === 'true');
   // The jobs that this project does not have. The result of the stage lets only these be
   // skipped.
   const leftOut = [
