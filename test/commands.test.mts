@@ -187,6 +187,29 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.deepEqual(ran, { status: 0, stdout: '', stderr: '' });
   });
 
+  it('admission prints the bot for an update that the project approved in advance', () => {
+    const head = 'a'.repeat(40);
+    const bot = 'bluerival-release-bot[bot]';
+    const ran = run('admission.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        HEAD: head,
+        BOT_NAME: bot,
+        FORK: 'false',
+        APPROVALS: JSON.stringify([
+          { login: bot, role: '', commit: head, by: 'label' },
+        ]),
+        AUTHOR: bot,
+        BRANCH: 'update-data',
+        PUSHER: bot,
+        PUSHED: head,
+        APPROVED_UPDATES: '["update-data"]',
+      },
+    });
+
+    assert.deepEqual(ran, { status: 0, stdout: `${bot}\n`, stderr: '' });
+  });
+
   it('admission fails, and says why, when APPROVALS is not a list of approvals', () => {
     const ran = run('admission.mts', [], {
       cwd: ANYWHERE,

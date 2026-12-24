@@ -78,6 +78,15 @@ const settingsSchema = z.strictObject({
   releaseTimeMinutes: z.int().min(1).max(600).exactOptional(),
   /** Commands of the scheduled run. Files they change become a pull request. */
   nightly: z.array(commandSchema).max(MAX_LIST).default([]),
+  /**
+   * Branches of updates that a scheduled job makes from code that an admin approved. The queue
+   * takes their pull requests without a new approval when the release bot opened, pushed and
+   * labeled them (admission-rules.mts).
+   */
+  approvedUpdates: z
+    .array(textSchema.regex(/^[\w.-]+$/u))
+    .max(MAX_LIST)
+    .default([]),
   /** Repositories of the same organization that get a "deploy" signal after a release. */
   tell: z
     .array(textSchema.regex(/^[\w.-]+$/u))

@@ -31,6 +31,7 @@ try {
     release_minutes: settings.releaseTimeMinutes ?? '',
     nightly: settings.nightly,
     tell: settings.tell,
+    approved_updates: settings.approvedUpdates,
   };
   // Everything is checked before the first line is printed.
   const lines = Object.entries(outputs).map(([name, value]) => {

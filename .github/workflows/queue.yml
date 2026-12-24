@@ -6,7 +6,8 @@ name: Queue
 # pull request with git: no code of a pull request runs here.
 #
 # An admin lets a pull request in: by approving its head commit, by adding the label "release"
-# to a branch of this repository, or by starting this workflow by hand with its number.
+# to a branch of this repository, or by starting this workflow by hand with its number. The one
+# exception is an update that the project approved in advance: see admission-rules.mts.
 on:
   workflow_call:
     secrets:
@@ -115,6 +116,8 @@ jobs:
           APPROVED_ON: ${{ github.event.workflow_run.head_sha }}
           HEAD: ${{ steps.pr.outputs.old }}
           FORK: ${{ steps.pr.outputs.fork }}
+          BRANCH: ${{ steps.pr.outputs.head }}
+          BASE_BRANCH: ${{ steps.pr.outputs.base }}
           BOT_NAME: ${{ steps.bot.outputs.app-slug }}[bot]
           TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
@@ -142,6 +145,23 @@ jobs:
               --jq '.[] | select(.state == "APPROVED") | .user.login + " " + .commit_id' |
               while read -r user commit; do approval "$user" "$commit" review; done
           } | jq -s . > "$RUNNER_TEMP/approvals.json"
+          # What tells an approved update from any other pull request. Only a pull request that the
+          # bot labeled needs it. The settings are those of the target branch.
+          if jq -e 'any(.[]; .by == "label" and .login == env.BOT_NAME)' "$RUNNER_TEMP/approvals.json" > /dev/null; then
+            AUTHOR="$(gh api "repos/$REPO/pulls/$PULL_REQUEST" --jq .user.login)"
+            APPROVED_UPDATES="$(gh api "repos/$REPO/contents/.github/pipeline.json?ref=$BASE_BRANCH" \
+              -H 'Accept: application/vnd.github.raw+json' |
+              node "$TOOLS/settings.mts" | sed -n 's/^approved_updates=//p')"
+            # GitHub may list a push some seconds late.
+            for attempt in 1 2 3 4 5 6; do
+              read -r PUSHER PUSHED <<< "$(gh api --method GET "repos/$REPO/activity" \
+                -f ref="refs/heads/$BRANCH" -F per_page=1 --jq '.[0] | "\(.actor.login) \(.after)"')"
+              [ "$PUSHED" != "$HEAD" ] || break
+              echo "Attempt $attempt: GitHub does not list the push of $HEAD yet."
+              sleep 10
+            done
+            export AUTHOR APPROVED_UPDATES PUSHER PUSHED
+          fi
           by="$(APPROVALS="$(cat "$RUNNER_TEMP/approvals.json")" node "$TOOLS/admission.mts")"
           if [ -z "$by" ]; then
             echo "Not in the queue: no admin approved $HEAD, the head commit now."
