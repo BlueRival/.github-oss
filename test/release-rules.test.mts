@@ -102,6 +102,14 @@ describe('nextVersion', () => {
     assert.equal(nextVersion('0.9.9', 'revision'), '0.9.10');
   });
 
+  // npm reads ^0.2.40 as 0.2.x, so only the second number may stand for a breaking change.
+  it('stays below 1.0.0 in version 0, where a breaking change raises the second part', () => {
+    assert.equal(nextVersion('0.2.40', 'major'), '0.3.0');
+    assert.equal(nextVersion('0.2.40', 'minor'), '0.2.41');
+    assert.equal(nextVersion('0.2.40', 'revision'), '0.2.41');
+    assert.equal(nextVersion('0.0.0', 'major'), '0.1.0');
+  });
+
   it.each([
     ['two parts', '3.1'],
     ['four parts', '3.1.4.1'],

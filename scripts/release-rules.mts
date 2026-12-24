@@ -235,14 +235,25 @@ export function parseVersion(text: string): Version {
   return parsed.data;
 }
 
-/** The version that follows `current` for a change of the given scope. */
+/**
+ * The version that follows `current` for a change of the given scope. In version 0, a change
+ * that can break existing code raises the second part, and any other change the third, as npm's
+ * caret ranges read them. No scope leaves version 0: that is a decision of the maintainer.
+ */
 export function nextVersion(current: string, scope: Scope): string {
   const [major, minor, revision] = parseVersion(current);
-  const next: Readonly<Record<Scope, Version>> = {
-    revision: [major, minor, revision + 1],
-    minor: [major, minor + 1, 0],
-    major: [major + 1, 0, 0],
-  };
+  const next: Readonly<Record<Scope, Version>> =
+    major === 0
+      ? {
+          revision: [0, minor, revision + 1],
+          minor: [0, minor, revision + 1],
+          major: [0, minor + 1, 0],
+        }
+      : {
+          revision: [major, minor, revision + 1],
+          minor: [major, minor + 1, 0],
+          major: [major + 1, 0, 0],
+        };
   return next[scope].join('.');
 }
 
