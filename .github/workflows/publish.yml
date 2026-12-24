@@ -43,6 +43,7 @@ jobs:
       head: ${{ steps.merge.outputs.head }}
       npm_tag: ${{ steps.order.outputs.npm_tag }}
       latest: ${{ steps.newest.outputs.latest }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,6 +128,22 @@ jobs:
           newest="$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
           if [ "$newest" = "$TAG" ]; then latest=true; else latest=false; fi
           echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
+      # Read here, before anything is published, so a version without entries stops the release.
+      # The end mark is random, because the entries are text that anyone can write.
+      - name: The change log entries of the version
+        id: notes
+        if: contains(fromJSON(steps.read.outputs.publish), 'github-release')
+        env:
+          TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          VERSION="${TAG#v}" node "$TOOLS/release-notes.mts" > "$RUNNER_TEMP/notes"
+          mark="$(openssl rand -hex 16)"
+          {
+            echo "notes<<$mark"
+            cat "$RUNNER_TEMP/notes"
+            echo "$mark"
+          } | tee -a "$GITHUB_OUTPUT"
 
   # The merge required every check on the pull request's last commit. Only what those checks
   # tested is released: the tag must have the same code, and build the same files, byte for byte.
@@ -347,11 +364,12 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
           LATEST: ${{ needs.source.outputs.latest }}
+          NOTES: ${{ needs.source.outputs.notes }}
         run: |
           cd "$RUNNER_TEMP"
           files=(package/*)
           [ "${files[0]}" != package/none ] || files=()
-          gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes --latest="$LATEST" "${files[@]}"
+          gh release create "$TAG" --repo "$REPO" --verify-tag --notes "$NOTES" --latest="$LATEST" "${files[@]}"
 
   tell:
     name: Tell ${{ matrix.repository }}
