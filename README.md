@@ -15,13 +15,15 @@ An admin of the project does this once.
 5. Merge that. Then put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
 6. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
 
-## Who needs an approval
+## Who may approve
 
-- **A pull request from the public** needs an approving review of its head commit by an owner or release manager, which is an account with the admin role. The label `release` does not count on a pull request from a fork.
-- **Work by the maintainers, or by an agent working for them,** needs no approval. When it is finished, the label `release` from an admin account sends it to the queue. After another push, add the label again.
-- **Dependabot's pull requests** need no approval. Check the change, then add the label.
+- **An owner or admin** approves anything: their own work, internal work, and work from the public.
+- **A release manager**, which includes a personal AI agent directed by an owner or release manager, approves their own work and internal work, never work from the public. The queue accepts only accounts with the admin role until [issue 49](https://github.com/BlueRival/.github-oss/issues/49) is done. An AI agent works through its owner's account.
+- **Internal developers and the public** open pull requests and approve nothing.
 
-Every pull request passes every required check, whoever wrote it.
+An approval is an approving review of the head commit, or the label `release`. The label does not count on a pull request from a fork. After another push, approve again.
+
+Nobody bypasses a test, in any role. Only an owner approves an exception, case by case. The release tests that a merge starts are never bypassed, unless a release is stuck or in a circular dependency and an owner approves that one case.
 
 ## About this repository
 
