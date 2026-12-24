@@ -15,6 +15,14 @@ An admin of the project does this once.
 5. Merge that. Then put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
 6. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
 
+## Who needs an approval
+
+- **A pull request from the public** needs an approving review of its head commit by an owner or release manager, which is an account with the admin role. The label `release` does not count on a pull request from a fork.
+- **Work by the maintainers, or by an agent working for them,** needs no approval. When it is finished, the label `release` from an admin account sends it to the queue. After another push, add the label again.
+- **Dependabot's pull requests** need no approval. Check the change, then add the label.
+
+Every pull request passes every required check, whoever wrote it.
+
 ## About this repository
 
 This repository is public because GitHub lets a public project call a shared workflow only from a public repository. It has no license: it is not offered for reuse. It holds no keys and no facts about any one project.
