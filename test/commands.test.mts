@@ -72,6 +72,35 @@ function checkOf(
 }
 
 describe('a release script that reads no repository, run as a command', () => {
+  // A repository made with SHA-256 has commit ids of 64 characters.
+  it.each([
+    [40, 0],
+    [64, 0],
+    [41, 1],
+    [63, 1],
+  ])(
+    'release-source.mts reads a commit id of %i characters and exits with %i',
+    (length, status) => {
+      const commit = 'a'.repeat(length);
+      const ran = run('release-source.mts', [], {
+        cwd: ANYWHERE,
+        environment: {
+          TAG: 'v1.2.3',
+          COMMIT: commit,
+          CANDIDATES: JSON.stringify([
+            {
+              base: 'main',
+              status: 'identical',
+              pulls: [{ number: 7, mergeCommit: commit, base: 'main' }],
+            },
+          ]),
+        },
+      });
+
+      assert.equal(ran.status, status, ran.stderr);
+    },
+  );
+
   it('rerun prints rerun, and why, when GitHub found no runner for every failed job', () => {
     const ran = run('rerun.mts', [], {
       cwd: ANYWHERE,
