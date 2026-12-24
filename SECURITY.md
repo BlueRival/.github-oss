@@ -11,7 +11,7 @@ You get an answer within 7 days. Say which file is affected, what an attacker co
 This repository runs the releases of other repositories, so these are the worst cases:
 
 - A pull request that reaches a key, or runs its own code in a job that holds one.
-- A change from the public that is merged or released without the approval of an admin, or any change without its checks.
+- A change that is merged or released without an approval by someone who may give it, or without its checks.
 
 ## Supported versions
 
