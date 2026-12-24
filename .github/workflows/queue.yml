@@ -384,6 +384,10 @@ jobs:
             exit 0
           fi
           major="${last#v}"
+          if [ "${major%%.*}" = 0 ]; then
+            echo "A breaking change stays in version 0, so there is no older version to keep."
+            exit 0
+          fi
           branch="main_v${major%%.*}"
           if gh api "repos/$REPO/git/ref/heads/$branch" > /dev/null 2>&1; then
             echo "$branch exists."

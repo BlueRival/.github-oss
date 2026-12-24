@@ -191,7 +191,7 @@ describe('wantedVersion', () => {
     git(repo, ['rm', '-q', 'package.json', 'package-lock.json']);
     commitAll(repo, 'Nothing yet');
 
-    assert.equal(wantedVersion({ ...TARGET, repo, scope: 'minor' }), '0.1.0');
+    assert.equal(wantedVersion({ ...TARGET, repo, scope: 'major' }), '0.1.0');
   });
 
   it('leaves out a tag that the target branch does not hold', () => {
