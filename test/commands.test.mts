@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import { type GitEnvironment } from '../scripts/git.mts';
 import { type FinishedCheck } from '../scripts/outside-rules.mts';
-import { makeRepo, removeRepo } from './repo.mts';
+import { makeRepo, removeRepo, write } from './repo.mts';
 
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url));
 
@@ -264,6 +264,37 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.equal(ran.status, 1);
     assert.equal(ran.stdout, '');
     assert.match(ran.stderr, /^CHECKS is not a list of checks:\n /u);
+  });
+
+  it('release-notes prints the change log entries of the version', () => {
+    const repo = makeRepo('1.0.1');
+    write(
+      repo,
+      'CHANGELOG.md',
+      '# Change log\n\n## 1.0.1 - 2026-12-23\n\n- Fixed: b.\n\n## 1.0.0 - 2026-12-22\n\n- a.\n',
+    );
+    try {
+      assert.deepEqual(
+        run('release-notes.mts', [], {
+          cwd: repo,
+          environment: { VERSION: '1.0.1' },
+        }),
+        { status: 0, stdout: '- Fixed: b.\n', stderr: '' },
+      );
+      assert.deepEqual(
+        run('release-notes.mts', [], {
+          cwd: repo,
+          environment: { VERSION: '1.0.2' },
+        }),
+        {
+          status: 1,
+          stdout: '',
+          stderr: 'The change log has no entries for 1.0.2.\n',
+        },
+      );
+    } finally {
+      removeRepo(repo);
+    }
   });
 
   it('release-time reports the time from the merge to npm against the limit', () => {

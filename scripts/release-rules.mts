@@ -226,6 +226,22 @@ export function withRelease(text: string, release: Release): string {
   return `${parts.filter(part => part !== '').join('\n\n')}\n`;
 }
 
+/**
+ * The entries a change log lists for a version, as the list it holds. Throws when it has none,
+ * because every release is written there before its merge.
+ */
+export function releaseNotes(text: string, version: string): string {
+  const lines = text.split('\n');
+  const start = lines.findIndex(line => RELEASE.exec(line)?.[1] === version);
+  const rest = start === -1 ? [] : lines.slice(start + 1);
+  const end = rest.findIndex(line => RELEASE.test(line));
+  const notes = (end === -1 ? rest : rest.slice(0, end)).join('\n').trim();
+  if (notes === '') {
+    throw new Error(`The change log has no entries for ${version}.`);
+  }
+  return notes;
+}
+
 /** The three numbers of a version X.Y.Z. Throws for any other text. */
 export function parseVersion(text: string): Version {
   const parsed = versionSchema.safeParse(text);
