@@ -20,6 +20,7 @@ describe('parseSettings', () => {
       outside: [],
       nightly: [],
       tell: [],
+      approvedUpdates: [],
     });
   });
 
