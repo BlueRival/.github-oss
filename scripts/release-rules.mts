@@ -242,6 +242,11 @@ export function releaseNotes(text: string, version: string): string {
   return notes;
 }
 
+/** Whether a version on npm is a release, X.Y.Z. A reserved name has one like 0.0.0-stage. */
+export function isRelease(text: string): boolean {
+  return versionSchema.safeParse(text).success;
+}
+
 /** The three numbers of a version X.Y.Z. Throws for any other text. */
 export function parseVersion(text: string): Version {
   const parsed = versionSchema.safeParse(text);
