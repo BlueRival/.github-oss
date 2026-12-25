@@ -71,7 +71,9 @@ Every merge is one release with one tag, `v<version>`. The rules are the same on
 
 This workflow does the work. GitHub's rule sets enforce it: only the queue sets the check that a merge requires, and only the release bot makes a version tag. A project is covered when it calls this workflow and has both rule sets.
 
-A repository publishes one package. A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
+A repository publishes one package, with one exception: a project whose package is `@<project>/server` may also publish `<project>`, which only points to it. The version of `package.json` at the root is the version of both. The project's build makes the second file from it, with the same version and that version as its dependency, so nothing else holds a version. The release publishes the package at the root first, and the other one once npm shows it.
+
+A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
 
 ## Security rules
 

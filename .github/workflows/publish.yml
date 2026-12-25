@@ -290,6 +290,8 @@ jobs:
     permissions:
       id-token: write # proves to npm which workflow is publishing
     steps:
+      - uses: $/.github/actions/tools
+        id: tools
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -299,19 +301,14 @@ jobs:
         with:
           name: signed
           path: ${{ runner.temp }}/package
-      - name: Publish that package
+      # npm takes minutes before it shows a new version.
+      - name: Publish, and wait until npm shows it
         env:
           NPM_TAG: ${{ needs.source.outputs.npm_tag }}
-        run: npm publish --ignore-scripts --tag "$NPM_TAG" "$RUNNER_TEMP"/package/*.tgz
-      # npm takes minutes before it shows a new version, and the next release needs this one.
-      - name: npm shows the version
-        timeout-minutes: 15
-        env:
           PACKAGE: ${{ needs.source.outputs.package }}
           TAG: ${{ inputs.tag }}
-        run: |
-          until npm view "$PACKAGE@${TAG#v}" version --prefer-online > /dev/null 2>&1; do sleep 15; done
-          echo "npm shows $PACKAGE@${TAG#v}."
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: '"$TOOLS/publish-npm.sh" "$RUNNER_TEMP/package" "$PACKAGE" "${TAG#v}" "$NPM_TAG"'
 
   # From the merge commit to the time npm gives for the version. The version is out, so a time
   # over the limit, or one that cannot be read, never fails the release.
