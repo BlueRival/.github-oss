@@ -370,6 +370,15 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.deepEqual(ran, { status: 0, stdout: 'latest-4\n', stderr: '' });
   });
 
+  it('publish-tag prints latest when npm has only a reserved version', () => {
+    const ran = run('publish-tag.mts', [], {
+      cwd: ANYWHERE,
+      environment: { VERSION: '0.0.1', LATEST: '0.0.0-stage' },
+    });
+
+    assert.deepEqual(ran, { status: 0, stdout: 'latest\n', stderr: '' });
+  });
+
   it('publish-tag fails, and says why, without LATEST', () => {
     const ran = run('publish-tag.mts', [], {
       cwd: ANYWHERE,
@@ -388,6 +397,19 @@ describe('a release script that reads no repository, run as a command', () => {
         VERSION: '4.1.13',
         TAGS: 'v4.1.11\nv4.1.12\nv4.1.13\n',
         PUBLISHED: '["4.1.11","4.1.12"]',
+      },
+    });
+
+    assert.deepEqual(ran, { status: 0, stdout: '', stderr: '' });
+  });
+
+  it('release-order passes for the first release beside a reserved version', () => {
+    const ran = run('release-order.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        VERSION: '0.0.2',
+        TAGS: 'v0.0.1\nv0.0.2\n',
+        PUBLISHED: '["0.0.0-stage"]',
       },
     });
 
