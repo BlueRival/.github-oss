@@ -43,6 +43,27 @@ Every release is signed with Sigstore. A project whose users check files with Op
 
 One job holds the key, and it runs no code and no command of the project. A missing key, or another key than the settings name, stops the release before anything is published.
 
+## Make repositories of packages for operating systems
+
+A project can make deb, rpm and Alpine packages, and get signed repositories of them that `apt`, `dnf` and `apk` install from. The checks of a pull request make them with test keys. The release does not publish them yet.
+
+```json
+"build": { "run": "make packages", "files": "dist/packages" },
+"packages": {
+  "name": "Sample",
+  "openpgp": "keys/sample.asc",
+  "alpine": "keys/sample.rsa.pub",
+  "sign": ["setup.sh"]
+},
+"real": [{ "name": "Install", "run": "make install-test", "on": [{}] }]
+```
+
+1. `build` makes the packages, unsigned: `<program>/deb/*.deb`, `<program>/rpm/*.rpm` and `<program>/apk/<CPU type>/*.apk`. Everything that belongs to no program goes in `pages/`, such as the public keys and a setup script.
+2. `openpgp` and `alpine` are the public keys that people install, as files in the pages. `sign` names the pages that get a signed copy next to them, such as `setup.sh.asc`.
+3. The commands of `real` run in a folder that holds the repositories: `<program>/apt`, `<program>/rpm`, `<program>/alpine`, and the pages. The two public keys there are those of the test keys, so an install works exactly as it does for a user.
+
+No command of the project ever runs where a real key is.
+
 ## Tell other repositories about a release
 
 `tell` in `.github/pipeline.json` names repositories of the same organization that get a message (`repository_dispatch`) after a release. A name alone sends `deploy`. To send another message, give both:

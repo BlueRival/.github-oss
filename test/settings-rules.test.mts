@@ -264,3 +264,50 @@ describe('planOf', () => {
     expect(() => planOf(twice, false)).toThrow('"Test" is listed twice');
   });
 });
+
+describe('parseSettings, on package repositories', () => {
+  const PACKAGES = {
+    name: 'Sample',
+    openpgp: 'keys/sample.asc',
+    alpine: 'keys/sample.rsa.pub',
+  };
+  const PROJECT = {
+    ...SMALLEST,
+    version: 'number',
+    build: { run: 'make packages', files: 'dist/packages' },
+    real: [{ name: 'Install', run: 'make install-test', on: [{}] }],
+    packages: PACKAGES,
+  };
+
+  it('reads them, and signs no page unless the settings name it', () => {
+    expect(parseSettings(PROJECT).packages).toStrictEqual({
+      ...PACKAGES,
+      sign: [],
+    });
+  });
+
+  it.each([
+    ['without a build', { ...PROJECT, build: undefined, real: [] }, 'build'],
+    ['without a run that installs them', { ...PROJECT, real: [] }, 'real'],
+    [
+      'next to npm',
+      { ...PROJECT, version: 'package.json', publish: ['npm'] },
+      'not both',
+    ],
+    [
+      'with a key outside the pages',
+      { ...PROJECT, packages: { ...PACKAGES, openpgp: '../sample.asc' } },
+      'packages.openpgp',
+    ],
+    [
+      'with an Alpine key that apk would not find',
+      { ...PROJECT, packages: { ...PACKAGES, alpine: 'keys/sample.pem' } },
+      'packages.alpine',
+    ],
+  ])('refuses packages %s', (_, settings, reason) => {
+    const { build, ...rest } = settings;
+    expect(() =>
+      parseSettings(build === undefined ? rest : { ...rest, build }),
+    ).toThrow(reason);
+  });
+});

@@ -12,6 +12,7 @@ try {
   // skipped.
   const leftOut = [
     ...(settings.build === undefined ? ['build'] : []),
+    ...(settings.packages === undefined ? ['repositories'] : []),
     ...(plan.real.length === 0 ? ['real'] : []),
   ];
   const outputs = {
@@ -23,6 +24,7 @@ try {
     coverage: settings.coverage ?? '',
     build: settings.build?.run ?? '',
     files: settings.build?.files ?? '',
+    packages: settings.packages ?? '',
     real: plan.real,
     left_out: leftOut,
     publish: settings.publish,
