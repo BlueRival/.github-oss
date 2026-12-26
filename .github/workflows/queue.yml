@@ -120,6 +120,7 @@ jobs:
           BASE_BRANCH: ${{ steps.pr.outputs.base }}
           BOT_NAME: ${{ steps.bot.outputs.app-slug }}[bot]
           TOOLS: ${{ steps.tools.outputs.scripts }}
+          STABLE: ${{ github.event.inputs.stable == 'true' }}
         run: |
           approval() {
             role="$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null || true)"
@@ -141,9 +142,13 @@ jobs:
                 fi
                 ;;
             esac
-            gh api "repos/$REPO/pulls/$PULL_REQUEST/reviews" --paginate \
-              --jq '.[] | select(.state == "APPROVED") | .user.login + " " + .commit_id' |
-              while read -r user commit; do approval "$user" "$commit" review; done
+            # Only the admin who asks for 1.0.0 approves it: a review was given to the change, and
+            # anyone with the write role may start this workflow.
+            if [ "$STABLE" != true ]; then
+              gh api "repos/$REPO/pulls/$PULL_REQUEST/reviews" --paginate \
+                --jq '.[] | select(.state == "APPROVED") | .user.login + " " + .commit_id' |
+                while read -r user commit; do approval "$user" "$commit" review; done
+            fi
           } | jq -s . > "$RUNNER_TEMP/approvals.json"
           # What tells an approved update from any other pull request. Only a pull request that the
           # bot labeled needs it. The settings are those of the target branch.
@@ -194,6 +199,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           OLD: ${{ steps.pr.outputs.old }}
           FORK: ${{ steps.pr.outputs.fork }}
+          STABLE: ${{ github.event.inputs.stable == 'true' }}
         run: |
           # Checks that started before this moment are results of an earlier turn.
           since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -222,7 +228,9 @@ jobs:
           fi
           git checkout -q -B "$HEAD_BRANCH" "$OLD"
           scope="$(node "$TOOLS/change-scope.mts")"
-          result="$(node "$TOOLS/set-version.mts" "$scope")"
+          step="$scope"
+          if [ "$STABLE" = true ]; then step=stable; fi
+          result="$(node "$TOOLS/set-version.mts" "$step")"
           echo "$result"
           case "$result" in
             "needs hands: "*)
