@@ -17,7 +17,9 @@ on:
     types: [completed]
   push:
     branches: [main, 'main_v[0-9]+']
-    tags: ['v*']
+    tags: ['v*', '[0-9]+']
+  # A message from another repository: see releaseOn in the settings.
+  repository_dispatch:
   schedule:
     - cron: '17 6 * * 1'
   workflow_dispatch:

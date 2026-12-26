@@ -20,6 +20,7 @@ describe('parseSettings', () => {
       outside: [],
       nightly: [],
       tell: [],
+      releaseOn: [],
       approvedUpdates: [],
       unscanned: [],
     });
@@ -122,6 +123,27 @@ describe('parseSettings, on what a release signs and sends', () => {
       ).toThrow('tell.0');
     },
   );
+});
+
+describe('parseSettings, on versions that are numbers', () => {
+  const NUMBERED = { ...SMALLEST, version: 'number' };
+
+  it('reads the messages that release again', () => {
+    expect(
+      parseSettings({ ...NUMBERED, releaseOn: ['program-released'] }).releaseOn,
+    ).toEqual(['program-released']);
+  });
+
+  it.each([
+    ['npm', { ...NUMBERED, publish: ['npm'] }, 'npm takes no number'],
+    [
+      'releaseOn with a version from a file',
+      { ...SMALLEST, releaseOn: ['program-released'] },
+      'releaseOn: needs',
+    ],
+  ])('refuses %s', (_, settings, message) => {
+    expect(() => parseSettings(settings)).toThrow(message);
+  });
 });
 
 describe('parseSettings, on folders that CodeQL leaves out', () => {

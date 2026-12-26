@@ -312,6 +312,59 @@ describe('set-version command line', () => {
     );
   });
 
+  describe('with versions that are numbers', () => {
+    const numbered = { ...env, VERSION_FILE: 'number' };
+    const NEXT = 'version: the next number, set after the merge';
+
+    it('puts the branch on its target, and adds no commit', () => {
+      moveMain('b.txt', 'b\n');
+
+      assert.equal(main(['minor'], numbered, { repo, now }), NEXT);
+      assert.deepEqual(onTop(), ['Add a']);
+      assert.ok(
+        gitSucceeds(repo, ['merge-base', '--is-ancestor', 'main', 'HEAD']),
+      );
+      assert.equal(git(repo, ['status', '--porcelain']), '');
+    });
+
+    it('leaves a branch that is on its target as it is', () => {
+      const tip = git(repo, ['rev-parse', 'HEAD']);
+
+      main(['minor'], numbered, { repo, now });
+
+      assert.equal(git(repo, ['rev-parse', 'HEAD']), tip);
+    });
+
+    it('still asks for the change log entries', () => {
+      assert.equal(main(['--preview', 'major'], numbered, { repo, now }), NEXT);
+      assert.throws(
+        () =>
+          main(
+            ['--preview', 'major'],
+            { ...numbered, BODY: '' },
+            { repo, now },
+          ),
+        /Change log: missing/u,
+      );
+    });
+
+    it('refuses 1.0.0, and the branch of an older major version', () => {
+      assert.throws(
+        () => main(['stable'], numbered, { repo, now }),
+        /has no 1\.0\.0/u,
+      );
+      assert.throws(
+        () =>
+          main(
+            ['--preview', 'minor'],
+            { ...numbered, BASE_REF: 'main_v1' },
+            { repo, now },
+          ),
+        /releases only main/u,
+      );
+    });
+  });
+
   it('sets the version of a branch named like a file it holds', () => {
     git(repo, ['checkout', '-q', '-b', 'notes']);
     write(repo, 'notes', 'a\n');

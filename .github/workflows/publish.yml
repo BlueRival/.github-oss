@@ -67,6 +67,11 @@ jobs:
           TAG: ${{ inputs.tag }}
           VERSION_FILE: ${{ steps.read.outputs.version_file }}
         run: |
+          if [ "$VERSION_FILE" = number ]; then
+            [[ "$TAG" =~ ^[1-9][0-9]{0,8}$ ]] && exit 0
+            echo "::error::The versions of this project are numbers, and $TAG is not one."
+            exit 1
+          fi
           if [ "$VERSION_FILE" = VERSION ]; then version="$(cat VERSION)"; else version="$(jq -r .version package.json)"; fi
           if [ "$TAG" != "v$version" ]; then
             echo "::error::Tag $TAG does not match the version $version of the project."
@@ -90,6 +95,7 @@ jobs:
             pulls="$(jq -c 'map(del(.head))' <<< "$merged")"
             if [ "$pulls" != '[]' ]; then
               echo "head=$(jq -r '.[0].head' <<< "$merged")" >> "$GITHUB_OUTPUT"
+              echo "pull=$(jq -r '.[0].number' <<< "$merged")" >> "$GITHUB_OUTPUT"
             fi
             status="$(gh api "repos/$REPO/compare/$base...$commit" --jq .status)"
             candidates="$(jq -c --arg base "$base" --arg status "$status" --argjson pulls "$pulls" \
@@ -127,8 +133,12 @@ jobs:
         id: newest
         env:
           TAG: ${{ inputs.tag }}
+          VERSION_FILE: ${{ steps.read.outputs.version_file }}
         run: |
-          newest="$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+          pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          [ "$VERSION_FILE" != number ] || pattern='^[1-9][0-9]*$'
+          tags="$(git tag --list --sort=-version:refname)"
+          newest="$(grep -m 1 -E "$pattern" <<< "$tags")"
           if [ "$newest" = "$TAG" ]; then latest=true; else latest=false; fi
           echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
       # Read here, before anything is published, so a version without entries stops the release.
@@ -139,8 +149,24 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           TOOLS: ${{ steps.tools.outputs.scripts }}
+          VERSION_FILE: ${{ steps.read.outputs.version_file }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PULL: ${{ steps.merge.outputs.pull }}
         run: |
-          VERSION="${TAG#v}" node "$TOOLS/release-notes.mts" > "$RUNNER_TEMP/notes"
+          if [ "$VERSION_FILE" = number ]; then
+            # No file holds the entries, so they come from the pull request that was merged. A
+            # commit with a lower number too was released again, for something from outside.
+            lowest="$(git tag --points-at HEAD | grep -E '^[1-9][0-9]*$' | sort -n | head -n 1)"
+            if [ "$lowest" = "$TAG" ]; then AGAIN=false; else AGAIN=true; fi
+            gh api "repos/$REPO/pulls/$PULL" > "$RUNNER_TEMP/pull.json"
+            BODY="$(jq -r '.body // ""' "$RUNNER_TEMP/pull.json")"
+            DEFAULT_ENTRY="$(jq -r 'select(.user.login == "dependabot[bot]") | "Internal: \(.title)"' "$RUNNER_TEMP/pull.json")"
+            export AGAIN BODY DEFAULT_ENTRY
+            node "$TOOLS/pull-notes.mts" > "$RUNNER_TEMP/notes"
+          else
+            VERSION="${TAG#v}" node "$TOOLS/release-notes.mts" > "$RUNNER_TEMP/notes"
+          fi
           mark="$(openssl rand -hex 16)"
           {
             echo "notes<<$mark"

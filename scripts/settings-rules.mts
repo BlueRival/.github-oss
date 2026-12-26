@@ -44,6 +44,8 @@ const FOLDER =
 const repositorySchema = textSchema.regex(/^[\w.-]+$/u);
 
 // GitHub takes the name of a message (event_type) of at most 100 characters.
+const messageSchema = z.string().regex(/^[\w.-]{1,100}$/u);
+
 const toldSchema = z.union([
   repositorySchema.transform(repository => ({
     repository,
@@ -51,13 +53,15 @@ const toldSchema = z.union([
   })),
   z.strictObject({
     repository: repositorySchema,
-    message: z.string().regex(/^[\w.-]{1,100}$/u),
+    message: messageSchema,
   }),
 ]);
 
 const settingsSchema = z.strictObject({
-  /** The file that holds the version. */
-  version: z.enum(['package.json', 'VERSION']),
+  /** The file that holds the version, or number: 1, 2, 3, which is in no file, only in tags. */
+  version: z.enum(['package.json', 'VERSION', 'number']),
+  /** Messages (repository_dispatch) that release the tip of main again. Only for numbers. */
+  releaseOn: z.array(messageSchema).max(MAX_LIST).default([]),
   /** Gets the checkout ready: installs the locked packages. */
   setup: commandSchema.exactOptional(),
   /** Checks of the code itself. Each runs once, on Linux, in order. */
@@ -154,6 +158,16 @@ export function parseSettings(input: Unchecked): Settings {
   if (settings.build === undefined && settings.real.length > 0) {
     throw new Error(
       '.github/pipeline.json is not valid:\n  real: needs "build", which makes the files it runs',
+    );
+  }
+  if (settings.version === 'number' && settings.publish.includes('npm')) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  version: npm takes no number, only a version such as 1.2.3',
+    );
+  }
+  if (settings.version !== 'number' && settings.releaseOn.length > 0) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  releaseOn: needs "version": "number", because any other version needs a merge',
     );
   }
   if (settings.build === undefined && settings.publish.includes('npm')) {

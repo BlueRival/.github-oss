@@ -1,6 +1,7 @@
 name: Tag
 
-# When a release branch moves, its version is tagged. The tag starts the release.
+# When a release branch moves, its version is tagged. The tag starts the release. A project whose
+# versions are numbers can also be tagged by a message from another repository.
 on:
   workflow_call:
     secrets:
@@ -10,12 +11,20 @@ on:
 permissions:
   contents: read
 
+# Two runs must not choose the same number, and none is dropped.
+concurrency:
+  group: tag
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   tag:
     name: Tag the version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: $/.github/actions/tools
+        id: tools
       # A tag made with the token of the workflow itself would not start the release. The bot's
       # token does.
       - name: Bot token
@@ -28,19 +37,36 @@ jobs:
           permission-workflows: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Every tag, for the next number.
+          fetch-depth: 0
           persist-credentials: false
       - name: Tag
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          MESSAGE: ${{ github.event_name == 'repository_dispatch' && github.event.action || '' }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
-          if [ "$(jq -r .version .github/pipeline.json)" = VERSION ]; then
-            version="$(cat VERSION)"
+          kind="$(jq -r .version .github/pipeline.json)"
+          if [ "$kind" = number ]; then
+            TAGS="$(git tag --list)"
+            HERE="$(git tag --points-at "$SHA")"
+            RELEASE_ON="$(jq -c '.releaseOn // []' .github/pipeline.json)"
+            export TAGS HERE RELEASE_ON
+            tag="$(node "$TOOLS/number-tag.mts")"
+            if [ -z "$tag" ]; then
+              echo "No new number: this commit has one, or the message \"$MESSAGE\" releases nothing."
+              exit 0
+            fi
+          elif [ -n "$MESSAGE" ]; then
+            echo "The message \"$MESSAGE\" releases nothing: the version of this project comes from a merge."
+            exit 0
+          elif [ "$kind" = VERSION ]; then
+            tag="v$(cat VERSION)"
           else
-            version="$(jq -r .version package.json)"
+            tag="v$(jq -r .version package.json)"
           fi
-          tag="v$version"
           tagged() { gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha 2>/dev/null; }
           if ! existing="$(tagged)"; then
             if gh api "repos/$REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" --silent; then

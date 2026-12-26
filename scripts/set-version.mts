@@ -46,10 +46,16 @@ import { rebuildBranch } from './rebuild-branch.mts';
 // The file that holds the version, and what is written with it. npm owns the format of the
 // package files. VERSION is a text file with the version and nothing else.
 const versionFileSchema = z.object({
-  VERSION_FILE: z.enum(['package.json', 'VERSION']).default('package.json'),
+  VERSION_FILE: z
+    .enum(['package.json', 'VERSION', 'number'])
+    .default('package.json'),
 });
 
-type VersionFile = z.output<typeof versionFileSchema>['VERSION_FILE'];
+// A number is in no file: the Tag stage chooses it after the merge (number-rules.mts).
+type VersionFile = Exclude<
+  z.output<typeof versionFileSchema>['VERSION_FILE'],
+  'number'
+>;
 
 const WRITTEN: Readonly<Record<VersionFile, readonly string[]>> = {
   'package.json': ['package.json', 'package-lock.json'],
@@ -238,6 +244,32 @@ function sameAs(repo: string, commit: string, baseRef: string): boolean {
   );
 }
 
+/** The branch a project with number versions is worked on, by whom, and where it goes. */
+type Rebase = Pick<VersionChange, 'repo' | 'baseRef' | 'bot'>;
+
+// Such a project has one release line, so no older major version and no 1.0.0.
+function assertNumbered(baseRef: string, step: Step): void {
+  if (baseRef.split('/').at(-1) !== 'main') {
+    throw new Error('A project whose versions are numbers releases only main.');
+  }
+  if (step === 'stable') {
+    throw new Error('A project whose versions are numbers has no 1.0.0.');
+  }
+}
+
+// Puts the checked out branch on its target, and adds no commit.
+function rebaseOnly({ repo, baseRef, bot }: Rebase): string {
+  const branch = git(repo, ['symbolic-ref', '--short', 'HEAD']);
+  const old = git(repo, ['rev-parse', 'HEAD']);
+  const rebuilt = rebuildBranch({ repo, branch, onto: baseRef, bot });
+  if (rebuilt.status === 'needs hands') {
+    return `needs hands: ${rebuilt.reason}`;
+  }
+  const kept = sameAs(repo, old, baseRef);
+  git(repo, ['reset', '-q', '--hard', kept ? old : `refs/heads/${branch}`]);
+  return 'version: the next number, set after the merge';
+}
+
 // Puts the checked out branch on its target without its version commits, then sets the
 // version. A branch that held the same result already is left as it was, so a run that
 // changes nothing pushes nothing.
@@ -303,11 +335,19 @@ export function main(
   if (first === '--preview') {
     const scope = scopeOf(second);
     entriesOf(environment);
+    if (versionFile === 'number') {
+      assertNumbered(baseRef, scope);
+      return 'version: the next number, set after the merge';
+    }
     return `version: ${wantedVersion({ repo, baseRef, versionFile, scope })}`;
   }
   const scope = scopeOf(first);
   const bot = botOf(environment);
   const entries = entriesOf(environment);
+  if (versionFile === 'number') {
+    assertNumbered(baseRef, scope);
+    return rebaseOnly({ repo, baseRef, bot });
+  }
   const today = now.toISOString().slice(0, 10);
   return rebuildAndSet({
     repo,

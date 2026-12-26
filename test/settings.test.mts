@@ -34,6 +34,7 @@ describe('settings.mts', () => {
     expect(ran.stderr).toBe('');
     expect(ran.stdout.trim().split('\n')).toStrictEqual([
       'version_file=VERSION',
+      'release_on=[]',
       'setup=true',
       'check=["make lint"]',
       'test=[{"name":"Test","runner":"ubuntu-latest","freebsd":"","node":"","run":"make test"}]',

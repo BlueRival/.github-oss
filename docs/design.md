@@ -43,7 +43,7 @@ A project names what it needs. A handler inside the stage knows how. The project
 
 - **System**: Linux on x64 and arm64, macOS on arm64, and FreeBSD in a virtual machine (`vmactions/freebsd-vm`). Others are added when a project needs them.
 - **Publish**: npm and GitHub release files, which a project can have signed with OpenPGP too. Not built yet: container registry, OS package site (designed below), Homebrew.
-- **Version file**: `package.json` or `VERSION`. Not built yet: a number, which is in no file (designed below).
+- **Version file**: `package.json`, `VERSION`, or a number, which is in no file.
 
 A handler may have one user. A whole stage may not: a stage that only one repository needs does not belong here.
 
@@ -75,7 +75,7 @@ A repository publishes one package, with one exception: a project whose package 
 
 A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
 
-## A repository of OS packages (not built yet)
+## A repository of OS packages (only the number versions are built)
 
 Some projects have no program of their own. They make deb, rpm, apk and FreeBSD packages from the releases of other repositories, and serve them from signed package repositories. SpliceFS/packages is the first.
 
@@ -85,7 +85,8 @@ Some projects have no program of their own. They make deb, rpm, apk and FreeBSD 
 
 - The queue works as in every project, without a version commit: it puts the branch on its target, waits for the checks and merges.
 - The Tag stage puts the next number on the merge commit: the highest number tag plus one, and 1 when there is none. The tag has no `v`.
-- A new release of a program gets a number too, although nothing was merged. The program's repository sends its message (`tell`), the caller starts on it, and the Tag stage puts the next number on the tip of `main`. The settings name the messages that do this. The number is the only thing the message starts: what it holds is not trusted and not read.
+- A new release of a program gets a number too, although nothing was merged. The program's repository sends its message (`tell`), the caller starts on it, and the Tag stage puts the next number on the tip of `main`. The setting `releaseOn` names the messages that do this. The number is the only thing the message starts: what it holds is not trusted and not read.
+- The notes of the release are the change log entries in the description of the merged pull request.
 - There are no older major versions, so there is no `main_v<major>`.
 
 ### Who does what
