@@ -1,10 +1,12 @@
 // Prints the npm tag to publish a release under: latest, or latest-<major> when npm's latest
 // already points at a higher version. VERSION is the version of the release, LATEST the version
-// npm's latest tag points at now, or empty when nothing is published yet.
+// npm's latest tag points at now, or empty when nothing is published yet. A version that only
+// reserves the name counts as nothing.
 
 import { z } from 'zod';
 import { parseWith } from './parse.mts';
 import { npmTag } from './line-rules.mts';
+import { isRelease } from './release-rules.mts';
 
 const MAX_VERSION_LENGTH = 100;
 
@@ -21,7 +23,7 @@ try {
     'VERSION or LATEST is not valid',
   );
   console.log(
-    npmTag(input.VERSION, input.LATEST === '' ? undefined : input.LATEST),
+    npmTag(input.VERSION, isRelease(input.LATEST) ? input.LATEST : undefined),
   );
 } catch (caught) {
   if (!(caught instanceof Error)) {

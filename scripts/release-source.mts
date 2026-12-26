@@ -13,7 +13,8 @@ const MAX_INPUT = 1_000_000;
 const MAX_PULLS = 1000;
 const MAX_PULL_NUMBER = 1_000_000_000;
 
-const commitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
+// 40 characters in a SHA-1 repository, 64 in a SHA-256 one.
+const commitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
 const branchSchema = z.string().regex(/^main(?:_v[1-9]\d{0,5})?$/u);
 
 const environmentSchema = z.strictObject({

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import { type GitEnvironment } from '../scripts/git.mts';
 import { type FinishedCheck } from '../scripts/outside-rules.mts';
-import { makeRepo, removeRepo } from './repo.mts';
+import { makeRepo, removeRepo, write } from './repo.mts';
 
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url));
 
@@ -50,6 +50,8 @@ function readiness(checks: readonly FinishedCheck[]): Ran {
       CHECKS: JSON.stringify(checks),
       SINCE: '2026-12-21T18:00:00Z',
       RERUN: 'false',
+      REOPENED: '0',
+      ASKED: '2026-12-21T18:00:00Z',
       OUTSIDE: '["sonarcloud","socket"]',
     },
   });
@@ -71,6 +73,35 @@ function checkOf(
 }
 
 describe('a release script that reads no repository, run as a command', () => {
+  // A repository made with SHA-256 has commit ids of 64 characters.
+  it.each([
+    [40, 0],
+    [64, 0],
+    [41, 1],
+    [63, 1],
+  ])(
+    'release-source.mts reads a commit id of %i characters and exits with %i',
+    (length, status) => {
+      const commit = 'a'.repeat(length);
+      const ran = run('release-source.mts', [], {
+        cwd: ANYWHERE,
+        environment: {
+          TAG: 'v1.2.3',
+          COMMIT: commit,
+          CANDIDATES: JSON.stringify([
+            {
+              base: 'main',
+              status: 'identical',
+              pulls: [{ number: 7, mergeCommit: commit, base: 'main' }],
+            },
+          ]),
+        },
+      });
+
+      assert.equal(ran.status, status, ran.stderr);
+    },
+  );
+
   it('rerun prints rerun, and why, when GitHub found no runner for every failed job', () => {
     const ran = run('rerun.mts', [], {
       cwd: ANYWHERE,
@@ -130,6 +161,8 @@ describe('a release script that reads no repository, run as a command', () => {
         HEAD: head,
         BOT_NAME: 'bluerival-release-bot[bot]',
         FORK: 'false',
+        STABLE: 'false',
+        BRANCH: 'fix',
         APPROVALS: JSON.stringify([
           { login: 'wes', role: 'write', commit: head, by: 'review' },
           { login: 'ada', role: 'admin', commit: head, by: 'review' },
@@ -148,6 +181,8 @@ describe('a release script that reads no repository, run as a command', () => {
         HEAD: head,
         BOT_NAME: 'bluerival-release-bot[bot]',
         FORK: 'false',
+        STABLE: 'false',
+        BRANCH: 'fix',
         APPROVALS: JSON.stringify([
           { login: 'wes', role: 'write', commit: head, by: 'review' },
         ]),
@@ -157,6 +192,30 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.deepEqual(ran, { status: 0, stdout: '', stderr: '' });
   });
 
+  it('admission prints the bot for an update that the project approved in advance', () => {
+    const head = 'a'.repeat(40);
+    const bot = 'bluerival-release-bot[bot]';
+    const ran = run('admission.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        HEAD: head,
+        BOT_NAME: bot,
+        FORK: 'false',
+        STABLE: 'false',
+        APPROVALS: JSON.stringify([
+          { login: bot, role: '', commit: head, by: 'label' },
+        ]),
+        AUTHOR: bot,
+        BRANCH: 'update-data',
+        PUSHER: bot,
+        PUSHED: head,
+        APPROVED_UPDATES: '["update-data"]',
+      },
+    });
+
+    assert.deepEqual(ran, { status: 0, stdout: `${bot}\n`, stderr: '' });
+  });
+
   it('admission fails, and says why, when APPROVALS is not a list of approvals', () => {
     const ran = run('admission.mts', [], {
       cwd: ANYWHERE,
@@ -164,6 +223,8 @@ describe('a release script that reads no repository, run as a command', () => {
         HEAD: 'a'.repeat(40),
         BOT_NAME: 'bluerival-release-bot[bot]',
         FORK: 'false',
+        STABLE: 'false',
+        BRANCH: 'fix',
         APPROVALS: '{"login":"ada"}',
       },
     });
@@ -197,6 +258,39 @@ describe('a release script that reads no repository, run as a command', () => {
     );
   });
 
+  // Pull request 15 of zipcodekit-mysql-connector on 2026-12-25: the queue reopened it, GitHub
+  // cancelled the run 111 for the run 222, and the queue took that for a failed test.
+  it('current-checks holds back what a cancelled run says while the newer one is under way', () => {
+    const failed = checkOf('Test', 'fail');
+    const runs = [
+      { id: 222, number: 36, status: 'in_progress' },
+      { id: 111, number: 35, status: 'completed' },
+    ].map(each => ({ ...each, workflow: 7, event: 'pull_request' }));
+
+    const ran = run('current-checks.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        CHECKS: JSON.stringify([failed]),
+        RUNS: JSON.stringify(runs),
+      },
+    });
+
+    assert.deepEqual(ran, {
+      status: 0,
+      stdout: `${JSON.stringify([{ ...failed, bucket: 'pending' }])}\n`,
+      stderr: '',
+    });
+  });
+  it('current-checks fails, and says why, when RUNS is not a list of runs', () => {
+    const ran = run('current-checks.mts', [], {
+      cwd: ANYWHERE,
+      environment: { CHECKS: '[]', RUNS: '{}' },
+    });
+
+    assert.equal(ran.status, 1);
+    assert.equal(ran.stdout, '');
+    assert.match(ran.stderr, /^RUNS is not a list of runs:\n /u);
+  });
   it('merge-readiness fails, and says why, when SINCE is not a time', () => {
     const ran = run('merge-readiness.mts', [], {
       cwd: ANYWHERE,
@@ -205,6 +299,8 @@ describe('a release script that reads no repository, run as a command', () => {
         CHECKS: '[]',
         SINCE: 'today',
         RERUN: 'false',
+        REOPENED: '0',
+        ASKED: '2026-12-21T18:00:00Z',
         OUTSIDE: '["sonarcloud","socket"]',
       },
     });
@@ -213,7 +309,7 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.equal(ran.stdout, '');
     assert.match(
       ran.stderr,
-      /^REQUIRED, CHECKS, SINCE, RERUN or OUTSIDE is not valid:\n /u,
+      /^REQUIRED, CHECKS, SINCE, RERUN, REOPENED, ASKED or OUTSIDE is not valid:\n /u,
     );
   });
 
@@ -225,6 +321,8 @@ describe('a release script that reads no repository, run as a command', () => {
         CHECKS: '{"name":"Test"}',
         SINCE: '2026-12-21T18:00:00Z',
         RERUN: 'false',
+        REOPENED: '0',
+        ASKED: '2026-12-21T18:00:00Z',
         OUTSIDE: '["sonarcloud","socket"]',
       },
     });
@@ -232,6 +330,69 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.equal(ran.status, 1);
     assert.equal(ran.stdout, '');
     assert.match(ran.stderr, /^CHECKS is not a list of checks:\n /u);
+  });
+
+  it('release-notes prints the change log entries of the version', () => {
+    const repo = makeRepo('1.0.1');
+    write(
+      repo,
+      'CHANGELOG.md',
+      '# Change log\n\n## 1.0.1 - 2026-12-23\n\n- Fixed: b.\n\n## 1.0.0 - 2026-12-22\n\n- a.\n',
+    );
+    try {
+      assert.deepEqual(
+        run('release-notes.mts', [], {
+          cwd: repo,
+          environment: { VERSION: '1.0.1' },
+        }),
+        { status: 0, stdout: '- Fixed: b.\n', stderr: '' },
+      );
+      assert.deepEqual(
+        run('release-notes.mts', [], {
+          cwd: repo,
+          environment: { VERSION: '1.0.2' },
+        }),
+        {
+          status: 1,
+          stdout: '',
+          stderr: 'The change log has no entries for 1.0.2.\n',
+        },
+      );
+    } finally {
+      removeRepo(repo);
+    }
+  });
+
+  it('release-time reports the time from the merge to npm against the limit', () => {
+    const ran = run('release-time.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        MERGED: '2026-12-23T07:00:00Z',
+        PUBLISHED: '2026-12-23T07:04:30.123Z',
+        MINUTES: '6',
+      },
+    });
+
+    assert.deepEqual(ran, {
+      status: 0,
+      stdout:
+        '::notice::The release, from the merge to npm, took 4.5 minutes. The limit in .github/pipeline.json can come down from 6 to 5 minutes.\n',
+      stderr: '',
+    });
+  });
+
+  it('release-time fails, and says why, when npm gave no time', () => {
+    const ran = run('release-time.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        MERGED: '2026-12-23T07:00:00Z',
+        PUBLISHED: '',
+        MINUTES: '6',
+      },
+    });
+
+    assert.equal(ran.status, 1);
+    assert.match(ran.stderr, /^MERGED, PUBLISHED or MINUTES is not valid:\n /u);
   });
 
   it('publish-tag prints latest for a version above the latest on npm', () => {
@@ -252,6 +413,15 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.deepEqual(ran, { status: 0, stdout: 'latest-4\n', stderr: '' });
   });
 
+  it('publish-tag prints latest when npm has only a reserved version', () => {
+    const ran = run('publish-tag.mts', [], {
+      cwd: ANYWHERE,
+      environment: { VERSION: '0.0.1', LATEST: '0.0.0-stage' },
+    });
+
+    assert.deepEqual(ran, { status: 0, stdout: 'latest\n', stderr: '' });
+  });
+
   it('publish-tag fails, and says why, without LATEST', () => {
     const ran = run('publish-tag.mts', [], {
       cwd: ANYWHERE,
@@ -270,6 +440,19 @@ describe('a release script that reads no repository, run as a command', () => {
         VERSION: '4.1.13',
         TAGS: 'v4.1.11\nv4.1.12\nv4.1.13\n',
         PUBLISHED: '["4.1.11","4.1.12"]',
+      },
+    });
+
+    assert.deepEqual(ran, { status: 0, stdout: '', stderr: '' });
+  });
+
+  it('release-order passes for the first release beside a reserved version', () => {
+    const ran = run('release-order.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        VERSION: '0.0.2',
+        TAGS: 'v0.0.1\nv0.0.2\n',
+        PUBLISHED: '["0.0.0-stage"]',
       },
     });
 
@@ -377,7 +560,7 @@ describe('a release script that reads no repository, run as a command', () => {
       status: 1,
       stdout: '',
       stderr:
-        'set-version: usage: set-version.mts [--preview] <revision|minor|major>\n',
+        'set-version: usage: set-version.mts [--preview] <revision|minor|major|stable>\n',
     });
   });
 });

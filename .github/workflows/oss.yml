@@ -9,6 +9,11 @@ on:
       RELEASE_BOT_PRIVATE_KEY:
         description: The key of the release bot. Pull requests of forks do not get it.
         required: false
+      SIGNING_OPENPGP_SUBKEY:
+        description: >-
+          The OpenPGP key that signs the checksums of a release, from the environment "publish" of
+          the project. Only for a project with "checksums" in its settings.
+        required: false
 
 permissions:
   contents: read
@@ -85,6 +90,7 @@ jobs:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
     secrets:
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      SIGNING_OPENPGP_SUBKEY: ${{ secrets.SIGNING_OPENPGP_SUBKEY }}
 
   nightly:
     name: Nightly

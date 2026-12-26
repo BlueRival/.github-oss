@@ -11,6 +11,8 @@ on:
     secrets:
       RELEASE_BOT_PRIVATE_KEY:
         required: false
+      SIGNING_OPENPGP_SUBKEY:
+        required: false
 
 permissions:
   contents: read
@@ -38,9 +40,13 @@ jobs:
       files: ${{ steps.read.outputs.files }}
       publish: ${{ steps.read.outputs.publish }}
       tell: ${{ steps.read.outputs.tell }}
+      openpgp: ${{ steps.read.outputs.openpgp }}
+      minutes: ${{ steps.read.outputs.release_minutes }}
       package: ${{ steps.order.outputs.package }}
+      head: ${{ steps.merge.outputs.head }}
       npm_tag: ${{ steps.order.outputs.npm_tag }}
       latest: ${{ steps.newest.outputs.latest }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +73,7 @@ jobs:
             exit 1
           fi
       - name: The tag is the merge commit of a pull request into a release branch
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -79,8 +86,11 @@ jobs:
           candidates='[]'
           for base in main "main_v$major"; do
             gh api "repos/$REPO/branches/$base" > /dev/null 2>&1 || continue
-            pulls="$(gh api "repos/$REPO/commits/$commit/pulls" \
-              --jq '[.[] | {number, base: .base.ref} + if .merge_commit_sha then {mergeCommit: .merge_commit_sha} else {} end]')"
+            merged="$("$TOOLS/merged-pulls.sh" "$REPO" "$base" "$commit")"
+            pulls="$(jq -c 'map(del(.head))' <<< "$merged")"
+            if [ "$pulls" != '[]' ]; then
+              echo "head=$(jq -r '.[0].head' <<< "$merged")" >> "$GITHUB_OUTPUT"
+            fi
             status="$(gh api "repos/$REPO/compare/$base...$commit" --jq .status)"
             candidates="$(jq -c --arg base "$base" --arg status "$status" --argjson pulls "$pulls" \
               '. + [{base: $base, status: $status, pulls: $pulls}]' <<< "$candidates")"
@@ -121,6 +131,22 @@ jobs:
           newest="$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
           if [ "$newest" = "$TAG" ]; then latest=true; else latest=false; fi
           echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
+      # Read here, before anything is published, so a version without entries stops the release.
+      # The end mark is random, because the entries are text that anyone can write.
+      - name: The change log entries of the version
+        id: notes
+        if: contains(fromJSON(steps.read.outputs.publish), 'github-release')
+        env:
+          TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          VERSION="${TAG#v}" node "$TOOLS/release-notes.mts" > "$RUNNER_TEMP/notes"
+          mark="$(openssl rand -hex 16)"
+          {
+            echo "notes<<$mark"
+            cat "$RUNNER_TEMP/notes"
+            echo "$mark"
+          } | tee -a "$GITHUB_OUTPUT"
 
   # The merge required every check on the pull request's last commit. Only what those checks
   # tested is released: the tag must have the same code, and build the same files, byte for byte.
@@ -133,7 +159,6 @@ jobs:
     permissions:
       contents: read
       actions: read # the runs of the checks and their files
-      pull-requests: read # the pull request that the tag merged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,14 +188,15 @@ jobs:
           REPO: ${{ github.repository }}
           CALLER: ${{ github.workflow_ref }}
           BUILD: ${{ needs.source.outputs.build }}
+          # The last commit of the pull request that the tag merged.
+          HEAD: ${{ needs.source.outputs.head }}
         run: |
           stop() {
             echo "::error::Not released. $1"
             exit 1
           }
           sha="$(git rev-parse HEAD)"
-          head="$(gh api "repos/$REPO/commits/$sha/pulls" \
-            --jq ".[] | select(.merge_commit_sha == \"$sha\") | .head.sha" | head -n 1)"
+          head="$HEAD"
           [ -n "$head" ] || stop "No pull request merged as $sha."
           tree="$(gh api "repos/$REPO/git/commits/$sha" --jq .tree.sha)"
           head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)"
@@ -208,9 +234,43 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The only job that holds the OpenPGP key of a project. It runs no code and no command of the
+  # project, and the project decides in its environment "publish" which tags get the key.
+  checksums:
+    name: Signed checksums
+    needs: [source, tested]
+    if: needs.source.outputs.openpgp != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: publish
+    permissions: {}
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      - name: Sign the checksums of the files
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_OPENPGP_SUBKEY }}
+          FINGERPRINT: ${{ needs.source.outputs.openpgp }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: bash "$TOOLS/sign-checksums.sh" "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: ${{ runner.temp }}/package/SHA256SUMS*
+          if-no-files-found: error
+          retention-days: 1
+
   ready:
     name: Ready to publish
-    needs: [source, tested]
+    needs: [source, tested, checksums]
+    # A project without signed checksums skips that job. When it fails, nothing is published.
+    if: >-
+      !cancelled() && needs.tested.result == 'success' &&
+      (needs.checksums.result == 'success' || needs.checksums.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -224,7 +284,8 @@ jobs:
           name: package
           path: ${{ runner.temp }}/package
       # Signs a statement of which workflow built the files from which commit (SLSA build
-      # provenance). Anyone can check it with: gh attestation verify <file> --repo <repository>
+      # provenance). The signer is this repository, so anyone checks a file with:
+      #   gh attestation verify <file> --repo <repository> --signer-repo BlueRival/.github-oss
       - name: Build provenance
         id: provenance
         if: needs.source.outputs.build != ''
@@ -249,6 +310,11 @@ jobs:
           else
             echo "$TAG has no files." > package/none
           fi
+      - if: needs.checksums.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checksums
+          path: ${{ runner.temp }}/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed
@@ -259,13 +325,18 @@ jobs:
   npm:
     name: Publish to npm
     needs: [source, ready]
+    # The result is named, because GitHub skips a job without this when any job before it was
+    # skipped, and a project without signed checksums skips that one.
     if: >-
+      !cancelled() && needs.ready.result == 'success' &&
       contains(fromJSON(needs.source.outputs.publish), 'npm')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       id-token: write # proves to npm which workflow is publishing
     steps:
+      - uses: $/.github/actions/tools
+        id: tools
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -275,19 +346,43 @@ jobs:
         with:
           name: signed
           path: ${{ runner.temp }}/package
-      - name: Publish that package
+      # npm takes minutes before it shows a new version.
+      - name: Publish, and wait until npm shows it
         env:
           NPM_TAG: ${{ needs.source.outputs.npm_tag }}
-        run: npm publish --ignore-scripts --tag "$NPM_TAG" "$RUNNER_TEMP"/package/*.tgz
-      # npm takes minutes before it shows a new version, and the next release needs this one.
-      - name: npm shows the version
-        timeout-minutes: 15
-        env:
           PACKAGE: ${{ needs.source.outputs.package }}
           TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: '"$TOOLS/publish-npm.sh" "$RUNNER_TEMP/package" "$PACKAGE" "${TAG#v}" "$NPM_TAG"'
+
+  # From the merge commit to the time npm gives for the version. The version is out, so a time
+  # over the limit, or one that cannot be read, never fails the release.
+  time:
+    name: Release time
+    needs: [source, npm]
+    if: >-
+      !cancelled() && needs.npm.result == 'success' && needs.source.outputs.minutes != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read # the time of the merge commit
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Measure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          PACKAGE: ${{ needs.source.outputs.package }}
+          MINUTES: ${{ needs.source.outputs.minutes }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
-          until npm view "$PACKAGE@${TAG#v}" version --prefer-online > /dev/null 2>&1; do sleep 15; done
-          echo "npm shows $PACKAGE@${TAG#v}."
+          MERGED="$(gh api "repos/$REPO/commits/$TAG" --jq .commit.committer.date)"
+          PUBLISHED="$(npm view "$PACKAGE" time --json --prefer-online | jq -er --arg v "${TAG#v}" '.[$v]')"
+          export MERGED PUBLISHED
+          node "$TOOLS/release-time.mts"
 
   github:
     name: GitHub release
@@ -312,14 +407,15 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
           LATEST: ${{ needs.source.outputs.latest }}
+          NOTES: ${{ needs.source.outputs.notes }}
         run: |
           cd "$RUNNER_TEMP"
           files=(package/*)
           [ "${files[0]}" != package/none ] || files=()
-          gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes --latest="$LATEST" "${files[@]}"
+          gh release create "$TAG" --repo "$REPO" --verify-tag --notes "$NOTES" --latest="$LATEST" "${files[@]}"
 
   tell:
-    name: Tell ${{ matrix.repository }}
+    name: Tell ${{ matrix.told.repository }}
     needs: [source, npm, github]
     if: >-
       !cancelled() && needs.source.result == 'success' && needs.source.outputs.tell != '[]' &&
@@ -333,19 +429,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repository: ${{ fromJSON(needs.source.outputs.tell) }}
+        told: ${{ fromJSON(needs.source.outputs.tell) }}
     steps:
       - name: Bot token for that repository only
         id: bot
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ matrix.repository }}
+          repositories: ${{ matrix.told.repository }}
           permission-contents: write
-      - name: Send the signal
+      # The message names this repository as the program, and its tag.
+      - name: Send the message
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          REPOSITORY: ${{ github.repository_owner }}/${{ matrix.repository }}
-        run: gh api --method POST "repos/$REPOSITORY/dispatches" -f event_type=deploy
+          REPOSITORY: ${{ github.repository_owner }}/${{ matrix.told.repository }}
+          MESSAGE: ${{ matrix.told.message }}
+          PROGRAM: ${{ github.event.repository.name }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh api --method POST "repos/$REPOSITORY/dispatches" -f "event_type=$MESSAGE" \
+            -f "client_payload[program]=$PROGRAM" -f "client_payload[tag]=$TAG"

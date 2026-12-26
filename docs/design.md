@@ -9,7 +9,7 @@ A project is only configuration. The order of the steps, the permissions, the ve
 | File                               | What it is                                                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/workflows/release.yml`    | The caller. The same in every project of an organization: the events that start it, the most access it may have, and the secrets it passes by name. |
-| `.github/workflows/approval.yml`   | The same in every project. It rings the queue after an approval or the label `release`, and holds no key.                                           |
+| `.github/workflows/approval.yml`   | The same in every project. It rings the queue after an approving review or the label `release`, and holds no key.                                   |
 | `.github/pipeline.json`            | The settings. The only file that differs between projects. Checked against a schema before anything runs.                                           |
 | `.github/hooks/<point>/action.yml` | Optional. A custom step at a fixed point.                                                                                                           |
 
@@ -27,13 +27,13 @@ The caller is named `release.yml` because npm checks the name of the calling fil
 
 ## Stages
 
-| Stage   | What it does                                                                                                                                                                                                                                                                                                                                                                                                         | Keys                                       |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Check   | Reads the settings. Checks the description of the pull request. Runs the project's check, test and build commands. Runs the built package on each system. Scans for known vulnerabilities, with CodeQL, and for risky new dependencies. Ends in one result, `Passed`, which fails when a job failed or did not run.                                                                                                  | None                                       |
-| Queue   | Confirms that an admin approved the head commit. Takes one pull request at a time and drops none. Puts it on top of main, sets the next version, writes the change log, waits for the required checks and merges.                                                                                                                                                                                                    | Release bot                                |
-| Tag     | Tags the merge commit with its version.                                                                                                                                                                                                                                                                                                                                                                              | Release bot                                |
-| Release | Proves that the tag is a merge into main, or into the branch of its older major version, and follows a published version. Publishes only files that were tested: it builds the package again from the tag and stops when it is not the same, byte for byte, as the one the pull request tested. Signs, records provenance, publishes, reads the version back, makes the GitHub release and tells other repositories. | Only in the publishing jobs                |
-| Care    | Retries after a machine failure. Opens an issue when a run fails. Runs the project's nightly commands, and opens a pull request when they changed a file.                                                                                                                                                                                                                                                            | Release bot, only to open the pull request |
+| Stage   | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Keys                                       |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| Check   | Reads the settings. Checks the description of the pull request. Runs the project's check, test and build commands. Runs the built package on each system. Scans for known vulnerabilities, with CodeQL, and for risky new dependencies. Ends in one result, `Passed`, which fails when a job failed or did not run.                                                                                                                                                                                                                                                                                                                  | None                                       |
+| Queue   | Lets in a pull request only when an owner (the admin role) approved its head commit, or, for internal work, a release manager (the maintain role): by a review, or by the label `release`. A pull request from a fork needs the review. Internal work is a branch of the repository, or a fork whose author has at least the triage role. An update whose branch the project names in `approvedUpdates` goes in when the release bot opened, pushed and labeled it. Takes one pull request at a time and drops none. Puts it on top of main, sets the next version, writes the change log, waits for the required checks and merges. | Release bot                                |
+| Tag     | Tags the merge commit with its version.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Release bot                                |
+| Release | Proves that the tag is a merge into main, or into the branch of its older major version, and follows a published version. Publishes only files that were tested: it builds the package again from the tag and stops when it is not the same, byte for byte, as the one the pull request tested. Signs, records provenance, publishes, reads the version back, reports how long that took from the merge against the limit of the project, makes the GitHub release, with the entries of the change log for that version as its notes, and tells other repositories.                                                                  | Only in the publishing jobs                |
+| Care    | Retries after a machine failure. Opens an issue when a run fails. Runs the project's nightly commands, and opens a pull request when they changed a file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Release bot, only to open the pull request |
 
 Each stage is a workflow of its own that `oss.yml` calls. GitHub counts a skipped job as passed, so the result `Passed` must exist only when its stage ran.
 
@@ -41,7 +41,7 @@ Each stage is a workflow of its own that `oss.yml` calls. GitHub counts a skippe
 
 A project names what it needs. A handler inside the stage knows how. The project does not know or care which handler is unusual.
 
-- **System**: Linux and macOS on each processor type, and FreeBSD in a virtual machine (`vmactions/freebsd-vm`). Others are added when a project needs them.
+- **System**: Linux on x64 and arm64, macOS on arm64, and FreeBSD in a virtual machine (`vmactions/freebsd-vm`). Others are added when a project needs them.
 - **Publish**: npm and GitHub release files. Not built yet: container registry, OS package site, Homebrew.
 - **Version file**: `package.json` or `VERSION`.
 
@@ -61,6 +61,8 @@ Most custom work is a command in the settings. For more than a command there is 
 
 The pull request says revision, minor or major. The queue adds that to the last released version at the pull request's turn. Nobody sets a version by hand.
 
+In version 0, a major change raises the second number and any other change the third, as npm's caret ranges read them. No pull request leaves version 0. An admin releases 1.0.0 by hand, with one pull request that is ready: `gh workflow run release.yml -f pull_request=<number> -f stable=true`. Only the admin who starts that run approves it, so a review or a label is not enough. The queue sets 1.0.0 in place of the next version, and everything after that is as in any other release. It is refused on a project that left version 0.
+
 Every merge is one release with one tag, `v<version>`. The rules are the same on `main` and on `main_v<major>`, the branch of an older major version that is still maintained. There the queue counts from the last release of that major version, and npm's `latest` stays with the newest one.
 
 - Before the queue merges a new major version into `main`, it makes `main_v<major>` from the last release of the version before it.
@@ -69,7 +71,9 @@ Every merge is one release with one tag, `v<version>`. The rules are the same on
 
 This workflow does the work. GitHub's rule sets enforce it: only the queue sets the check that a merge requires, and only the release bot makes a version tag. A project is covered when it calls this workflow and has both rule sets.
 
-A repository publishes one package. A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
+A repository publishes one package, with one exception: a project whose package is `@<project>/server` may also publish `<project>`, which only points to it. The version of `package.json` at the root is the version of both. The project's build makes the second file from it, with the same version and that version as its dependency, so nothing else holds a version. The release publishes the package at the root first, and the other one once npm shows it.
+
+A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
 
 ## Security rules
 
@@ -85,13 +89,15 @@ asc and daemonix were the first projects.
 
 Shown on GitHub:
 
-1. npm accepts a release that runs in a shared workflow of another repository: asc 3.0.48.
-2. The queue, started by hand, merges a pull request of a project: https://github.com/BlueRival/asc/pull/113.
-3. A hook runs, in this repository.
+1. npm accepts a release that runs in a shared workflow of another repository: asc 3.0.48 to 3.0.50, daemonix 4.1.93 to 4.1.96.
+2. The queue merges a pull request of a project, started by hand (https://github.com/BlueRival/asc/pull/113) or by the label `release` (https://github.com/BlueRival/daemonix/pull/229).
+3. A release that stopped is started again by its tag, and versions still reach npm in order.
+4. A failed run opens an issue in the project.
+5. A hook runs, in this repository.
 
 Not shown yet:
 
-1. The label `release`, and an approving review, start the queue through `approval.yml`.
+1. An approving review starts the queue. It takes the same path as the label.
 2. A retry after a machine failure works without a second workflow file.
 3. Dependabot opens the pull request that moves a project to a new version of this repository. If it does not, this repository opens it.
 4. The queue makes `main_v<major>` under the rule sets.

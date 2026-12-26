@@ -55,7 +55,7 @@ describe('rerunDecision', () => {
 
   it(`does not once the run has had ${String(MAX_ATTEMPTS)} attempts`, () => {
     const jobs = [
-      { name: 'Real run / macOS Intel, Node 26', annotations: LOST },
+      { name: 'Real run / macOS arm64, Node 26', annotations: LOST },
     ];
     assert.equal(rerunDecision(jobs, MAX_ATTEMPTS - 1).rerun, true);
     assert.deepEqual(rerunDecision(jobs, MAX_ATTEMPTS), {
