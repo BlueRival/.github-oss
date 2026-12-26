@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   abiOf,
   checkFiles,
+  checksumsOf,
   mergeCatalogs,
   parseCatalog,
 } from '../scripts/freebsd-rules.mts';
@@ -32,7 +33,7 @@ describe('the rules of a catalog', () => {
   const [one, two] = [lineOf(ABI, '1.0', 'one'), lineOf(ABI, '1.1', 'two')];
 
   it('keeps each line as pkg wrote it', () => {
-    const spaced = one.replace('{', '{ ');
+    const spaced = `{ ${one.slice(1)}`;
 
     expect(parseCatalog(`${spaced}\n`).map(({ text }) => text)).toStrictEqual([
       spaced,
@@ -75,10 +76,36 @@ describe('the rules of a catalog', () => {
     ).toThrow('All/sample-1.0.pkg is published already, with other content.');
   });
 
+  // The expected values are from the tests of pkg itself, tests/lib/checksum.c.
+  it('makes the checksums that pkg makes', () => {
+    const sha256 =
+      '7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730';
+
+    expect(checksumsOf(Buffer.from('bar\n'))).toStrictEqual([
+      sha256,
+      `1$${sha256}`,
+      '2$gf8mcrnmm6p6hg6wa9xkfb98zo8g6nxu8z4q7s93boz8hzf5ogrsr4qgpsb7utd6speio3op18ocyrsa9ms8jj15byttiq7ofbih8gn',
+    ]);
+  });
+
+  it('knows a package again when its catalog has the other kind of checksum', () => {
+    const sums = checksumsOf(Buffer.from('one'));
+    const files = new Map([['All/sample-1.0.pkg', sums]]);
+    const [older, newer] = [sums[0], sums[2] ?? ''].map(sum =>
+      checkFiles(
+        parseCatalog(one.replace(/"sum":"\w+"/u, () => `"sum":"${sum}"`)),
+        files,
+      ),
+    );
+
+    expect(mergeCatalogs(older ?? [], newer ?? [])).toStrictEqual(older);
+    expect(older).toHaveLength(1);
+  });
+
   it('names a file that is missing, changed or in no catalog', () => {
-    const sums = new Map([
-      ['All/sample-1.0.pkg', 'other'],
-      ['All/extra.pkg', 'x'],
+    const sums = new Map<string, [string]>([
+      ['All/sample-1.0.pkg', ['other']],
+      ['All/extra.pkg', ['x']],
     ]);
 
     expect(() => {

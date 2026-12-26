@@ -3,17 +3,20 @@
 // The catalog has one line of JSON for each package. It is in packagesite.pkg as those lines, and
 // in data.pkg as one JSON document. Both are tar archives that start with a signature.
 
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseWith } from './parse.mts';
 
 const BLOCK = 512;
 const OCTAL = 8;
+const BASE32 = 'ybndrfg8ejkmcpqxot1uwisza345h769';
+const BASE32_BITS = 5n;
 
 const lineSchema = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
   abi: z.string().regex(/^FreeBSD:\d{2}:(?:amd64|aarch64)$/u),
-  sum: z.string().regex(/^[0-9a-f]{64}$/u),
+  sum: z.string().min(1),
   // The same place under two names. No part of it leads out of the folder.
   path: z.string().regex(/^All\/[\w+~,][\w.+~,-]*\.pkg$/u),
   repopath: z.string(),
@@ -25,6 +28,24 @@ export interface Entry {
   readonly abi: string;
   readonly path: string;
   readonly sum: string;
+}
+
+/**
+ * The checksums that pkg may write for a package: SHA-256, without and with the number of its
+ * kind, and BLAKE2 in the base32 of pkg, which newer versions write.
+ */
+export function checksumsOf(content: Buffer): readonly [string, ...string[]] {
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  const blake2 = createHash('blake2b512').update(content).digest();
+  // The first character holds the lowest bits of the first byte.
+  let rest = BigInt(`0x${Buffer.from(blake2).reverse().toString('hex')}`);
+  const length = Math.ceil((blake2.length * 8) / Number(BASE32_BITS));
+  const base32 = Array.from({ length }, () => {
+    const character = BASE32.charAt(Number(BigInt.asUintN(5, rest)));
+    rest >>= BASE32_BITS;
+    return character;
+  }).join('');
+  return [sha256, `1$${sha256}`, `2$${base32}`];
 }
 
 export function parseCatalog(text: string): readonly Entry[] {
@@ -57,15 +78,19 @@ export function abiOf(entries: readonly Entry[]): string {
   return abi;
 }
 
-/** Throws unless the files are exactly the packages of the catalog. `sums` is by path. */
+/**
+ * Throws unless the files are exactly the packages of the catalog. `sums` has the checksums of
+ * each file by path. The entries come back with the first of them, so that two catalogs with
+ * different kinds of checksums can be compared.
+ */
 export function checkFiles(
   entries: readonly Entry[],
-  sums: ReadonlyMap<string, string>,
-): void {
+  sums: ReadonlyMap<string, readonly [string, ...string[]]>,
+): readonly Entry[] {
   const listed = new Set(entries.map(({ path }) => path));
   const wrong = [
     ...entries
-      .filter(({ path, sum }) => sums.get(path) !== sum)
+      .filter(({ path, sum }) => sums.get(path)?.includes(sum) !== true)
       .map(({ path }) => path),
     ...[...sums.keys()].filter(path => !listed.has(path)),
   ];
@@ -74,6 +99,10 @@ export function checkFiles(
       `These FreeBSD packages are not the ones of their catalog: ${wrong.join(', ')}`,
     );
   }
+  return entries.map(entry => ({
+    ...entry,
+    sum: sums.get(entry.path)?.[0] ?? entry.sum,
+  }));
 }
 
 /** The published packages and the new ones. A published package keeps its line. */

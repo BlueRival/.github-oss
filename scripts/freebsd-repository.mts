@@ -28,6 +28,7 @@ import { z } from 'zod';
 import {
   abiOf,
   checkFiles,
+  checksumsOf,
   dataOf,
   mergeCatalogs,
   packagesiteOf,
@@ -49,11 +50,9 @@ const argumentsSchema = z.union([
   ]),
 ]);
 
-const sha256 = (content: Buffer | string): string =>
-  createHash('sha256').update(content).digest('hex');
-
 // pkg signs the checksum of the file as text, and ends the signature with a zero byte.
-const signed = (content: string): Buffer => Buffer.from(sha256(content));
+const signed = (content: string): Buffer =>
+  Buffer.from(createHash('sha256').update(content).digest('hex'));
 
 function member(archive: string, name: string): Buffer {
   const { status, stdout, stderr } = spawnSync('tar', ['-xOf', '-', name], {
@@ -73,11 +72,13 @@ const catalogOf = (folder: string): readonly Entry[] =>
     member(join(folder, 'packagesite.pkg'), 'packagesite.yaml').toString(),
   );
 
-function sumsOf(folder: string): ReadonlyMap<string, string> {
+function sumsOf(
+  folder: string,
+): ReadonlyMap<string, readonly [string, ...string[]]> {
   return new Map(
     readdirSync(join(folder, 'All')).map(name => [
       `All/${name}`,
-      sha256(readFileSync(join(folder, 'All', name))),
+      checksumsOf(readFileSync(join(folder, 'All', name))),
     ]),
   );
 }
@@ -105,9 +106,7 @@ function publishedOf(
       `The published FreeBSD catalog ${archive} is not signed with this key.`,
     );
   }
-  const entries = parseCatalog(text);
-  checkFiles(entries, sumsOf(repository));
-  return entries;
+  return checkFiles(parseCatalog(text), sumsOf(repository));
 }
 
 function signRepository(
@@ -116,9 +115,8 @@ function signRepository(
   keyFile: string,
 ): void {
   const key = createPrivateKey(readFileSync(keyFile));
-  const added = catalogOf(built);
+  const added = checkFiles(catalogOf(built), sumsOf(built));
   abiOf(added);
-  checkFiles(added, sumsOf(built));
   const entries = mergeCatalogs(publishedOf(repository, key), added);
   abiOf(entries);
 
