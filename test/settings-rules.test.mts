@@ -21,6 +21,7 @@ describe('parseSettings', () => {
       nightly: [],
       tell: [],
       approvedUpdates: [],
+      unscanned: [],
     });
   });
 
@@ -65,6 +66,43 @@ describe('parseSettings', () => {
     ],
   ])('refuses %s, and names the field', (_, settings, field) => {
     expect(() => parseSettings(settings)).toThrow(field);
+  });
+});
+
+describe('parseSettings, on folders that CodeQL leaves out', () => {
+  const REASON = 'Built by another program.';
+  const parse = (folder: string, reason = REASON) =>
+    parseSettings({ ...SMALLEST, unscanned: [{ folder, reason }] }).unscanned;
+
+  it.each(['site/pages/*/public/library/', 'site/demo/', 'docs/v1.2/api/'])(
+    'takes %s',
+    folder => {
+      expect(parse(folder)).toStrictEqual([{ folder, reason: REASON }]);
+    },
+  );
+
+  it.each([
+    ['the whole repository', '/'],
+    ['the whole repository, as a pattern', '*/'],
+    ['any depth', 'site/**/library/'],
+    ['a top folder', 'src/'],
+    ['every folder of a top folder', 'src/*/'],
+    ['a folder below any top folder', '*/library/'],
+    ['the workflows', '.github/workflows/'],
+    ['a way out of the repository', 'site/../src/'],
+    ['the folder itself', 'site/./'],
+    ['a path from the root', '/site/demo/'],
+    ['part of a name', 'site/lib*/'],
+    ['a file', 'site/demo.js'],
+  ])('refuses %s', (_, folder) => {
+    expect(() => parse(folder)).toThrow('unscanned.0.folder');
+  });
+
+  it('refuses an entry without a reason in words', () => {
+    expect(() => parse('site/demo/', ' ')).toThrow('unscanned.0.reason');
+    expect(() =>
+      parseSettings({ ...SMALLEST, unscanned: [{ folder: 'site/demo/' }] }),
+    ).toThrow('unscanned.0.reason');
   });
 });
 

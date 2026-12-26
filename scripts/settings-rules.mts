@@ -36,6 +36,11 @@ const placeSchema = z.strictObject({
 
 const placesSchema = z.array(placeSchema).min(1).max(MAX_LIST);
 
+// A folder below a top folder, such as site/pages/*/library/. A star stands for one whole part.
+// The first and the last part are names, so no entry covers the repository or a top folder.
+const FOLDER =
+  /^(?:[\w-][\w.-]*\/)(?:(?:[\w-][\w.-]*|\*)\/)*(?:[\w-][\w.-]*\/)$/u;
+
 const settingsSchema = z.strictObject({
   /** The file that holds the version. */
   version: z.enum(['package.json', 'VERSION']),
@@ -68,6 +73,20 @@ const settingsSchema = z.strictObject({
   /** The languages CodeQL reads. The workflow files are always read. */
   codeql: z
     .array(z.enum(['javascript-typescript', 'go', 'python']))
+    .default([]),
+  /**
+   * Folders of generated files that CodeQL leaves out, each with the reason. The list of the
+   * target branch counts, so a pull request cannot hide its own code. Go is built for its scan,
+   * and is always scanned whole.
+   */
+  unscanned: z
+    .array(
+      z.strictObject({
+        folder: textSchema.regex(FOLDER),
+        reason: commandSchema,
+      }),
+    )
+    .max(MAX_LIST)
     .default([]),
   /** Checks of other companies that a merge waits for. */
   outside: z.array(z.enum(['sonarcloud', 'socket'])).default([]),
