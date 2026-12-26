@@ -130,10 +130,10 @@ Shown on GitHub:
 3. A release that stopped is started again by its tag, and versions still reach npm in order.
 4. A failed run opens an issue in the project.
 5. A hook runs, in this repository.
+6. The queue makes `main_v<major>` before it merges a new major version: areacodes, `main_v1`.
+7. A failed run is started again when a run is asked to (`retry`), by GitHub's own account and without a second workflow file. GitHub running out of machines, which asks for it by itself, has not happened since.
 
 Not shown yet:
 
 1. An approving review starts the queue. It takes the same path as the label.
-2. A retry after a machine failure works without a second workflow file.
-3. Dependabot opens the pull request that moves a project to a new version of this repository. If it does not, this repository opens it.
-4. The queue makes `main_v<major>` under the rule sets.
+2. Dependabot opens the pull request that moves a project to a new version of this repository. It does so only when this repository has a version tag, so not before its first release.
