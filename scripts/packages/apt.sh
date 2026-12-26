@@ -23,6 +23,12 @@ for arch in amd64 arm64; do
     mkdir -p "$folder"
     apt-ftparchive --arch "$arch" packages pool > "$folder/Packages"
     gzip -n -9 -c "$folder/Packages" > "$folder/Packages.gz"
+    # The same files by their checksum. apt asks for those, so it gets the files that belong to
+    # the Release file it has, also while a new release is on its way.
+    mkdir -p "$folder/by-hash/SHA256"
+    for index in "$folder/Packages" "$folder/Packages.gz"; do
+        cp "$index" "$folder/by-hash/SHA256/$(sha256sum "$index" | cut -d' ' -f1)"
+    done
 done
 # Written outside the folder first, because the list would hold itself.
 release="$(mktemp)"
@@ -33,6 +39,7 @@ apt-ftparchive \
     -o APT::FTPArchive::Release::Codename=stable \
     -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
     -o APT::FTPArchive::Release::Components=main \
+    -o APT::FTPArchive::Release::Acquire-By-Hash=yes \
     release dists/stable > "$release"
 cp "$release" dists/stable/Release
 chmod 644 dists/stable/Release
