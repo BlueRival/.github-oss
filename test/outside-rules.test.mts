@@ -35,12 +35,17 @@ const INSIDE = [check('Test'), check('Version', 'pass', SINCE)];
 function at(
   time: string,
   checks: readonly FinishedCheck[],
-  { since = SINCE, reopened = MOST_REOPENED } = {},
+  {
+    since = SINCE,
+    reopened = MOST_REOPENED,
+    asked = SINCE,
+  }: { since?: string; reopened?: number; asked?: string } = {},
 ) {
   return readinessWithOutside(REQUIRED, checks, {
     since,
     rerun: false,
     reopened,
+    asked,
     outside: ALL,
     now: Date.parse(`2026-12-21T${time}Z`),
   });
@@ -113,6 +118,7 @@ describe('readinessWithOutside', () => {
       since: SINCE,
       rerun: false,
       reopened: 0,
+      asked: SINCE,
       outside: ALL,
       now: Date.parse('2026-12-21T23:00:00Z'),
     });
@@ -125,6 +131,7 @@ describe('readinessWithOutside', () => {
       since: SINCE,
       rerun: false,
       reopened: 0,
+      asked: SINCE,
       outside: ALL,
       now: Date.parse(TESTED),
     });
@@ -136,15 +143,16 @@ describe('readinessWithOutside', () => {
 describe('readinessWithOutside, on an outside check that never reported', () => {
   const MISSING = [...INSIDE, check(SOCKET)];
 
+  // The tests before the first reopen may take long, and that time does not count for the next.
   it.each([
-    [0, '18:01:59', '18:02:00'],
-    [1, '18:03:59', '18:04:00'],
-    [2, '18:05:59', '18:06:00'],
+    [0, SINCE, '18:01:59', '18:02:00'],
+    [1, '2026-12-21T18:10:00Z', '18:11:59', '18:12:00'],
+    [2, '2026-12-21T18:12:00Z', '18:13:59', '18:14:00'],
   ])(
-    'reopens after %i times only from its next moment',
-    (reopened, before, due) => {
-      assert.equal(at(before, MISSING, { reopened }).state, 'wait');
-      assert.deepEqual(at(due, MISSING, { reopened }), {
+    'after %i reopens, asked last at %s, reopens only 2 minutes after that',
+    (reopened, asked, before, due) => {
+      assert.equal(at(before, MISSING, { reopened, asked }).state, 'wait');
+      assert.deepEqual(at(due, MISSING, { reopened, asked }), {
         state: 'reopen',
         missing: [outside(SONAR)],
       });

@@ -51,6 +51,7 @@ function readiness(checks: readonly FinishedCheck[]): Ran {
       SINCE: '2026-12-21T18:00:00Z',
       RERUN: 'false',
       REOPENED: '0',
+      ASKED: '2026-12-21T18:00:00Z',
       OUTSIDE: '["sonarcloud","socket"]',
     },
   });
@@ -250,6 +251,39 @@ describe('a release script that reads no repository, run as a command', () => {
     );
   });
 
+  // Pull request 15 of zipcodekit-mysql-connector on 2026-12-25: the queue reopened it, GitHub
+  // cancelled the run 111 for the run 222, and the queue took that for a failed test.
+  it('current-checks holds back what a cancelled run says while the newer one is under way', () => {
+    const failed = checkOf('Test', 'fail');
+    const runs = [
+      { id: 222, number: 36, status: 'in_progress' },
+      { id: 111, number: 35, status: 'completed' },
+    ].map(each => ({ ...each, workflow: 7, event: 'pull_request' }));
+
+    const ran = run('current-checks.mts', [], {
+      cwd: ANYWHERE,
+      environment: {
+        CHECKS: JSON.stringify([failed]),
+        RUNS: JSON.stringify(runs),
+      },
+    });
+
+    assert.deepEqual(ran, {
+      status: 0,
+      stdout: `${JSON.stringify([{ ...failed, bucket: 'pending' }])}\n`,
+      stderr: '',
+    });
+  });
+  it('current-checks fails, and says why, when RUNS is not a list of runs', () => {
+    const ran = run('current-checks.mts', [], {
+      cwd: ANYWHERE,
+      environment: { CHECKS: '[]', RUNS: '{}' },
+    });
+
+    assert.equal(ran.status, 1);
+    assert.equal(ran.stdout, '');
+    assert.match(ran.stderr, /^RUNS is not a list of runs:\n /u);
+  });
   it('merge-readiness fails, and says why, when SINCE is not a time', () => {
     const ran = run('merge-readiness.mts', [], {
       cwd: ANYWHERE,
@@ -259,6 +293,7 @@ describe('a release script that reads no repository, run as a command', () => {
         SINCE: 'today',
         RERUN: 'false',
         REOPENED: '0',
+        ASKED: '2026-12-21T18:00:00Z',
         OUTSIDE: '["sonarcloud","socket"]',
       },
     });
@@ -267,7 +302,7 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.equal(ran.stdout, '');
     assert.match(
       ran.stderr,
-      /^REQUIRED, CHECKS, SINCE, RERUN, REOPENED or OUTSIDE is not valid:\n /u,
+      /^REQUIRED, CHECKS, SINCE, RERUN, REOPENED, ASKED or OUTSIDE is not valid:\n /u,
     );
   });
 
@@ -280,6 +315,7 @@ describe('a release script that reads no repository, run as a command', () => {
         SINCE: '2026-12-21T18:00:00Z',
         RERUN: 'false',
         REOPENED: '0',
+        ASKED: '2026-12-21T18:00:00Z',
         OUTSIDE: '["sonarcloud","socket"]',
       },
     });

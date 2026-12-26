@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
-import { type Check, mergeReadiness } from '../scripts/merge-rules.mts';
+import {
+  type Check,
+  currentChecks,
+  mergeReadiness,
+  type Run,
+} from '../scripts/merge-rules.mts';
 
 // This turn began at 18:00. A check that started at 17:00 is from an earlier turn.
 const NOW = { since: '2026-12-21T18:00:00Z', rerun: false };
@@ -179,5 +184,58 @@ describe('mergeReadiness, on a second admission with no change to the branch', (
       mergeReadiness(['Test'], [check('Test', 'fail', '')], NOW),
       { state: 'failed', failed: ['Test'] },
     );
+  });
+});
+
+// A run of the workflow 7, on the commit that the queue wants to merge.
+function run(id: number, status: string, other: Partial<Run> = {}): Run {
+  return {
+    id,
+    number: id,
+    workflow: 7,
+    event: 'pull_request',
+    status,
+    ...other,
+  };
+}
+
+describe('currentChecks', () => {
+  const CANCELLED = check('Passed', 'fail', THIS_TURN, '1');
+  const PASSED = check('Passed', 'pass', THIS_TURN, '1');
+
+  it.each([
+    ['a failure of a run that was cancelled for it', CANCELLED, 'in_progress'],
+    ['a failure, while the newer run waits for a machine', CANCELLED, 'queued'],
+    ['a pass, which the newer run reports again', PASSED, 'in_progress'],
+  ])('holds back %s while a newer run is under way', (_, old, status) => {
+    assert.deepEqual(
+      currentChecks([old], [run(2, status), run(1, 'completed')]),
+      [{ ...old, bucket: 'pending' }],
+    );
+  });
+
+  it.each([
+    ['its own run is still under way', [run(1, 'in_progress')]],
+    // An edit of the description starts a run that tests nothing.
+    ['the newer run ended', [run(2, 'completed'), run(1, 'completed')]],
+    [
+      'the newer run is of another workflow',
+      [run(2, 'in_progress', { workflow: 8 }), run(1, 'completed')],
+    ],
+    [
+      'the newer run has another cause',
+      [run(2, 'in_progress', { event: 'push' }), run(1, 'completed')],
+    ],
+    ['its run is not in the list', [run(2, 'in_progress')]],
+  ])('leaves a failure as it is when %s', (_, runs) => {
+    assert.deepEqual(currentChecks([CANCELLED], runs), [CANCELLED]);
+  });
+
+  it('leaves a check alone that no workflow run reported', () => {
+    const outside = { ...CANCELLED, link: 'https://sonarcloud.io/x' };
+
+    assert.deepEqual(currentChecks([outside], [run(2, 'in_progress')]), [
+      outside,
+    ]);
   });
 });
