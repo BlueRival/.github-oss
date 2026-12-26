@@ -61,7 +61,7 @@ Most custom work is a command in the settings. For more than a command there is 
 
 The pull request says revision, minor or major. The queue adds that to the last released version at the pull request's turn. Nobody sets a version by hand.
 
-In version 0, a major change raises the second number and any other change the third, as npm's caret ranges read them. No pull request leaves version 0. The step that releases 1.0.0 when a maintainer asks for it is not built yet.
+In version 0, a major change raises the second number and any other change the third, as npm's caret ranges read them. No pull request leaves version 0. An admin releases 1.0.0 by hand, with one pull request that is ready: `gh workflow run release.yml -f pull_request=<number> -f stable=true`. Only the admin who starts that run approves it, so a review or a label is not enough. The queue sets 1.0.0 in place of the next version, and everything after that is as in any other release. It is refused on a project that left version 0.
 
 Every merge is one release with one tag, `v<version>`. The rules are the same on `main` and on `main_v<major>`, the branch of an older major version that is still maintained. There the queue counts from the last release of that major version, and npm's `latest` stays with the newest one.
 

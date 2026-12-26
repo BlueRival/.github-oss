@@ -83,6 +83,15 @@ describe('readChangeScope', () => {
   );
 });
 
+describe('a description', () => {
+  it('cannot ask for the first stable version', () => {
+    assert.throws(
+      () => readChangeScope('change_scope: stable'),
+      /"stable" is not valid/u,
+    );
+  });
+});
+
 describe('parseScope', () => {
   it.each([['revision'], ['minor'], ['major']] as const)('reads %s', scope => {
     assert.equal(parseScope(scope), scope);
@@ -110,6 +119,20 @@ describe('nextVersion', () => {
     assert.equal(nextVersion('0.2.40', 'revision'), '0.2.41');
     assert.equal(nextVersion('0.0.0', 'major'), '0.1.0');
   });
+
+  it('leaves version 0 for 1.0.0 only when a maintainer asks for the first stable version', () => {
+    assert.equal(nextVersion('0.2.40', 'stable'), '1.0.0');
+    assert.equal(nextVersion('0.0.0', 'stable'), '1.0.0');
+  });
+
+  it.each(['1.0.0', '1.2.3', '2.0.0'])(
+    'refuses the first stable version after %s',
+    version => {
+      assert.throws(() => nextVersion(version, 'stable'), {
+        message: `1.0.0 cannot follow ${version}: the project left version 0 already`,
+      });
+    },
+  );
 
   it.each([
     ['two parts', '3.1'],

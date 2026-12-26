@@ -293,6 +293,29 @@ describe('set-version command line', () => {
     assert.equal(git(repo, ['rev-parse', 'HEAD']), tip);
   });
 
+  it('sets 1.0.0 on a project in version 0 when it is asked for, with its change log', () => {
+    git(repo, ['checkout', '-q', 'main']);
+    write(repo, 'package.json', '{ "name": "sample", "version": "0.4.2" }\n');
+    commitAll(repo, 'Version 0');
+    git(repo, ['checkout', '-q', 'change']);
+    git(repo, ['rebase', '-q', 'main']);
+
+    assert.equal(
+      main(['stable'], env, { repo, now }),
+      'version: 1.0.0 (committed)',
+    );
+    assert.deepEqual(onTop(), ['Set version to 1.0.0', 'Add a']);
+    assert.match(
+      git(repo, ['show', 'HEAD:CHANGELOG.md']),
+      /1\.0\.0[\s\S]*Fixed: a\./u,
+    );
+    // The next turn without the request goes back to version 0.
+    assert.equal(
+      main(['revision'], env, { repo, now }),
+      'version: 0.4.3 (committed)',
+    );
+  });
+
   it('sets the version of a branch named like a file it holds', () => {
     git(repo, ['checkout', '-q', '-b', 'notes']);
     write(repo, 'notes', 'a\n');
@@ -403,7 +426,8 @@ describe('set-version command line', () => {
     ['with --preview and no scope', ['--preview']],
   ])('refuses a command line %s, and says how it is used', (_what, args) => {
     assert.throws(() => main(args, env, { repo, now }), {
-      message: 'usage: set-version.mts [--preview] <revision|minor|major>',
+      message:
+        'usage: set-version.mts [--preview] <revision|minor|major|stable>',
     });
   });
 

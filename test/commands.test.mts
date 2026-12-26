@@ -553,7 +553,7 @@ describe('a release script that reads no repository, run as a command', () => {
       status: 1,
       stdout: '',
       stderr:
-        'set-version: usage: set-version.mts [--preview] <revision|minor|major>\n',
+        'set-version: usage: set-version.mts [--preview] <revision|minor|major|stable>\n',
     });
   });
 });

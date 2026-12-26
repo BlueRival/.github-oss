@@ -6,6 +6,7 @@
 // result is published. It resets the working tree, so run it in a clean clone.
 //
 //   node set-version.mts <scope>             set the version (needs BOT_NAME and BOT_EMAIL)
+//   node set-version.mts stable              set 1.0.0, on a project in version 0
 //   node set-version.mts --preview <scope>   only print the version a merge now would get
 //
 // VERSION_FILE names the file that holds the version: package.json, or VERSION.
@@ -31,12 +32,12 @@ import {
   highestVersion,
   nextVersion,
   parseManifest,
-  parseScope,
+  parseStep,
   parseVersion,
   readChangeLog,
   withRelease,
   type Release,
-  type Scope,
+  type Step,
 } from './release-rules.mts';
 import { assertOnLine, lineOf } from './line-rules.mts';
 import { parseWith } from './parse.mts';
@@ -81,7 +82,8 @@ const changeLogEnvironmentSchema = z.object({
   DEFAULT_ENTRY: z.string().max(MAX_ENTRY_LENGTH).default(''),
 });
 
-const USAGE = 'usage: set-version.mts [--preview] <revision|minor|major>';
+const USAGE =
+  'usage: set-version.mts [--preview] <revision|minor|major|stable>';
 
 /**
  * What setVersion works on: a repository, its target branch, the scope, the bot, the change
@@ -92,7 +94,8 @@ export interface VersionChange {
   readonly baseRef: string;
   /** The file that holds the version. */
   readonly versionFile: VersionFile;
-  readonly scope: Scope;
+  /** The scope of the change, or stable for 1.0.0. */
+  readonly scope: Step;
   readonly bot: Bot;
   readonly entries: readonly string[];
   readonly today: string;
@@ -255,12 +258,12 @@ function rebuildAndSet(change: VersionChange): string {
   return `version: ${version} (committed)`;
 }
 
-// The scope the command line names.
-function scopeOf(text?: string): Scope {
+// The scope the command line names, or stable.
+function scopeOf(text?: string): Step {
   if (text === undefined) {
     throw new Error(USAGE);
   }
-  return parseScope(text);
+  return parseStep(text);
 }
 
 // The change log entries of the pull request. Throws when its description lists none.

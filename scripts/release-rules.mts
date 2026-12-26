@@ -9,6 +9,12 @@ const scopeSchema = z.enum(['revision', 'minor', 'major']);
 /** How much a change changes for a user of the package. It decides the next version. */
 export type Scope = z.infer<typeof scopeSchema>;
 
+// The first stable version, 1.0.0. An admin asks for it by hand. A description cannot.
+const STABLE = 'stable';
+
+/** What decides the next version: the scope of the change, or the first stable version. */
+export type Step = Scope | typeof STABLE;
+
 // One part of a version: a whole number, without a zero in front of it.
 const partSchema = z
   .string()
@@ -56,6 +62,11 @@ export function parseScope(text: string): Scope {
     throw new Error(`scope "${text}" is not revision, minor or major`);
   }
   return scope.data;
+}
+
+/** The step a text names: a scope, or stable. Throws when it names none. */
+export function parseStep(text: string): Step {
+  return text === STABLE ? STABLE : parseScope(text);
 }
 
 /** The content of a package.json, from its text. Throws when it does not fit. */
@@ -259,10 +270,19 @@ export function parseVersion(text: string): Version {
 /**
  * The version that follows `current` for a change of the given scope. In version 0, a change
  * that can break existing code raises the second part, and any other change the third, as npm's
- * caret ranges read them. No scope leaves version 0: that is a decision of the maintainer.
+ * caret ranges read them. No scope leaves version 0: that is a decision of the maintainer, who
+ * asks for the step `stable`.
  */
-export function nextVersion(current: string, scope: Scope): string {
+export function nextVersion(current: string, step: Step): string {
   const [major, minor, revision] = parseVersion(current);
+  if (step === STABLE) {
+    if (major !== 0) {
+      throw new Error(
+        `1.0.0 cannot follow ${current}: the project left version 0 already`,
+      );
+    }
+    return '1.0.0';
+  }
   const next: Readonly<Record<Scope, Version>> =
     major === 0
       ? {
@@ -275,7 +295,7 @@ export function nextVersion(current: string, scope: Scope): string {
           minor: [major, minor + 1, 0],
           major: [major + 1, 0, 0],
         };
-  return next[scope].join('.');
+  return next[step].join('.');
 }
 
 /** Below zero when `a` is the lower version, above zero when it is the higher one. */
