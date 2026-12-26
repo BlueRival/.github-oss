@@ -30,7 +30,7 @@ const GRACE_MS = 900_000;
 /** How many times the queue reopens a pull request in one turn. */
 export const MOST_REOPENED = 3;
 
-// From the start of a turn to the first reopen, and from each to the next: 2 minutes.
+// From the start of a turn to the first reopen, and from each reopen to the next: 2 minutes.
 const BETWEEN_REOPENS_MS = 120_000;
 
 const MAX_TEXT = 200;
@@ -116,6 +116,8 @@ export interface OutsideTurn extends Turn {
   readonly now: number;
   /** How many times the queue reopened the pull request in this turn. */
   readonly reopened: number;
+  /** When the outside checks were last asked: at the last reopen, or when this turn began. */
+  readonly asked: string;
   /** The outside checks of this project. */
   readonly outside: readonly OutsideCheck[];
 }
@@ -142,10 +144,9 @@ function hadTheirTime(
 }
 
 // Whether it is time to reopen the pull request once more.
-function reopenDue({ since, now, reopened }: OutsideTurn): boolean {
+function reopenDue({ asked, now, reopened }: OutsideTurn): boolean {
   return (
-    reopened < MOST_REOPENED &&
-    now - Date.parse(since) >= BETWEEN_REOPENS_MS * (reopened + 1)
+    reopened < MOST_REOPENED && now - Date.parse(asked) >= BETWEEN_REOPENS_MS
   );
 }
 

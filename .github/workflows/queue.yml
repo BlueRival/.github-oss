@@ -292,6 +292,7 @@ jobs:
         run: |
           rerun=false
           reopened=0
+          asked="$SINCE"
           author="$(jq -r .author.login "$RUNNER_TEMP/pull-request.json")"
           # GitHub may report the head the queue pushed over (OLD) for a while after the
           # push. That is not a move: wait until it shows TIP, up to 30 reads.
@@ -330,12 +331,17 @@ jobs:
             # of checks: it waits.
             required="$(gh api "repos/$REPO/rules/branches/$BASE_BRANCH" \
               --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')"
+            # The runs are read before the checks: a run that ended has then reported each of its
+            # checks. A run that a newer one replaces does not count (merge-rules.mts).
+            runs="$(gh api --method GET "repos/$REPO/actions/runs" -f head_sha="$TIP" -F per_page=100 \
+              --jq '[.workflow_runs[] | {id, number: .run_number, workflow: .workflow_id, event, status}]')"
             # gh exits with 8 while a check is pending, and fails before the first check
             # reports: both wait.
             checks="$(gh pr checks "$PULL_REQUEST" --repo "$REPO" --json name,bucket,startedAt,completedAt,link 2>/dev/null)" || true
             [ -n "$checks" ] || checks='[]'
+            checks="$(CHECKS="$checks" RUNS="$runs" node "$TOOLS/current-checks.mts")"
             readiness="$(REQUIRED="$required" CHECKS="$checks" SINCE="$SINCE" RERUN="$rerun" \
-              REOPENED="$reopened" node "$TOOLS/merge-readiness.mts")"
+              REOPENED="$reopened" ASKED="$asked" node "$TOOLS/merge-readiness.mts")"
             case "$readiness" in
               ready | "ready without: "*)
                 missing="${readiness#ready}"
@@ -369,6 +375,7 @@ jobs:
                 ;;
               "reopen: "*)
                 reopened=$((reopened + 1))
+                asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
                 if [ "$author" = app/dependabot ]; then
                   echo "Never reported: ${readiness#reopen: }. Close and reopen the pull request by hand if it stays so."
                 else

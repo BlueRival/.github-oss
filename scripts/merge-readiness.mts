@@ -4,7 +4,7 @@
 // failed before this turn, or "reopen: " and the outside checks that missed the commit. REQUIRED is a JSON list of the names of the checks the branch
 // requires, CHECKS the JSON list that `gh pr checks --json name,bucket,startedAt,completedAt,link` prints,
 // OUTSIDE a JSON list of the outside checks of the project, SINCE the time this turn began, RERUN true once the queue ran the old failures again,
-// and REOPENED how many times it reopened the pull request in this turn.
+// REOPENED how many times it reopened the pull request in this turn, and ASKED the time of the last reopen, or SINCE.
 
 import { z } from 'zod';
 import {
@@ -15,10 +15,10 @@ import {
   readinessWithOutside,
   statusPageSchema,
 } from './outside-rules.mts';
+import { checksSchema } from './checks-schema.mts';
 import { parseWith } from './parse.mts';
 
 const MAX_TEXT = 200;
-const MAX_LINK = 2000;
 const MAX_CHECKS = 512;
 const MAX_INPUT = 200_000;
 
@@ -31,24 +31,13 @@ const environmentSchema = z.object({
   SINCE: z.iso.datetime(),
   RERUN: z.enum(['true', 'false']),
   REOPENED: z.coerce.number().int().min(0).max(MOST_REOPENED),
+  ASKED: z.iso.datetime(),
   OUTSIDE: z.string().max(MAX_INPUT),
 });
 
 const outsideSchema = z.array(z.enum(['sonarcloud', 'socket']));
 
 const requiredSchema = z.array(z.string().max(MAX_TEXT)).max(MAX_CHECKS);
-
-const checksSchema = z
-  .array(
-    z.object({
-      name: z.string().max(MAX_TEXT),
-      bucket: z.string().max(MAX_TEXT),
-      startedAt: z.string().max(MAX_TEXT),
-      completedAt: z.string().max(MAX_TEXT),
-      link: z.string().max(MAX_LINK),
-    }),
-  )
-  .max(MAX_CHECKS);
 
 // Whether the company behind the check says that its service is down. A page that cannot be
 // read says nothing, so the queue goes on waiting.
@@ -104,9 +93,10 @@ try {
       SINCE: process.env['SINCE'],
       RERUN: process.env['RERUN'],
       REOPENED: process.env['REOPENED'],
+      ASKED: process.env['ASKED'],
       OUTSIDE: process.env['OUTSIDE'],
     },
-    'REQUIRED, CHECKS, SINCE, RERUN, REOPENED or OUTSIDE is not valid',
+    'REQUIRED, CHECKS, SINCE, RERUN, REOPENED, ASKED or OUTSIDE is not valid',
   );
   const required = parseWith(
     requiredSchema,
@@ -128,6 +118,7 @@ try {
     since: input.SINCE,
     rerun: input.RERUN === 'true',
     reopened: input.REOPENED,
+    asked: input.ASKED,
     outside,
   });
   if (readiness.state === 'ready') {
