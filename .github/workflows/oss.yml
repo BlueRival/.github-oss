@@ -69,7 +69,9 @@ jobs:
 
   tag:
     name: Tag
-    if: github.event_name == 'push' && github.ref_type == 'branch'
+    if: >-
+      github.event_name == 'repository_dispatch' ||
+      (github.event_name == 'push' && github.ref_type == 'branch')
     uses: ./.github/workflows/tag.yml
     secrets:
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}

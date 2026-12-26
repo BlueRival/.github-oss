@@ -16,6 +16,7 @@ try {
   ];
   const outputs = {
     version_file: settings.version,
+    release_on: settings.releaseOn,
     setup: settings.setup ?? 'true',
     check: settings.check,
     test: plan.test,

@@ -153,6 +153,40 @@ describe('a release script that reads no repository, run as a command', () => {
     assert.match(ran.stderr, /^JOBS is not a list of jobs:\n /u);
   });
 
+  it('number-tag prints the number a commit gets, and nothing when it gets none', () => {
+    const number = (environment: Readonly<Record<string, string>>) =>
+      run('number-tag.mts', [], {
+        cwd: ANYWHERE,
+        environment: {
+          TAGS: '74\n75\nv1.0.0',
+          RELEASE_ON: '["go"]',
+          ...environment,
+        },
+      });
+
+    assert.deepEqual(number({}), { status: 0, stdout: '76\n', stderr: '' });
+    assert.equal(number({ HERE: '75' }).stdout, '');
+    assert.equal(number({ HERE: '75', MESSAGE: 'go' }).stdout, '76\n');
+    assert.equal(number({ MESSAGE: 'other' }).stdout, '');
+    assert.equal(number({ RELEASE_ON: '{}' }).status, 1);
+  });
+
+  it('pull-notes prints the entries of the pull request, or that the news is from outside', () => {
+    const notes = (environment: Readonly<Record<string, string>>) =>
+      run('pull-notes.mts', [], { cwd: ANYWHERE, environment });
+
+    assert.equal(
+      notes({ AGAIN: 'false', BODY: '## Change log\n- Fixed: a.\n- Added: b.' })
+        .stdout,
+      '- Fixed: a.\n- Added: b.\n',
+    );
+    assert.equal(
+      notes({ AGAIN: 'true', BODY: '## Change log\n- Fixed: a.' }).stdout,
+      '- A new release of a program that this repository packages.\n',
+    );
+    assert.equal(notes({ AGAIN: 'false' }).status, 1);
+  });
+
   it('admission prints the admin who approved the head commit', () => {
     const head = 'a'.repeat(40);
     const ran = run('admission.mts', [], {
