@@ -9,10 +9,15 @@ attempt="${2:?the attempt}"
 failed="$(gh api "repos/${REPO:?}/actions/runs/$run/attempts/$attempt/jobs" --paginate \
   --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") |
     select(.name | test("(^|/ )Passed$") | not) | [.name, .check_run_url] | @tsv')"
+# A message can hold the whole output of a test, and a job can leave many. The decision reads how
+# a message starts, so each is cut, and only a few are kept: first the one that says GitHub found
+# no runner, which rerun-rules.mts looks for.
+lost='The job was not acquired by Runner'
 jobs='[]'
 while IFS=$'\t' read -r name url; do
   [ -n "$name" ] || continue
-  annotations="$(gh api "${url#https://api.github.com/}/annotations" --paginate --jq '[.[].message]' | jq -s 'add // []')"
+  annotations="$(gh api "${url#https://api.github.com/}/annotations" --paginate \
+    --jq '.[].message // "" | .[0:100] | @json' | jq -sc 'unique | sort_by(startswith($lost) | not) | .[0:10]' --arg lost "$lost")"
   jobs="$(jq -c --arg name "$name" --argjson annotations "$annotations" \
     '. + [{name: $name, annotations: $annotations}]' <<< "$jobs")"
 done <<< "$failed"
