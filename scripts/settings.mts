@@ -28,8 +28,11 @@ try {
     codeql: ['actions', ...settings.codeql],
     outside: settings.outside,
     minutes: settings.testTimeMinutes ?? '',
+    release_minutes: settings.releaseTimeMinutes ?? '',
     nightly: settings.nightly,
     tell: settings.tell,
+    openpgp: settings.checksums?.openpgp ?? '',
+    approved_updates: settings.approvedUpdates,
   };
   // Everything is checked before the first line is printed.
   const lines = Object.entries(outputs).map(([name, value]) => {

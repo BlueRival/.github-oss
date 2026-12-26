@@ -13,6 +13,56 @@ An admin of the project does this once.
 3. Write `.github/pipeline.json`. `scripts/settings-rules.mts` holds every setting, and a wrong one fails the first check with the reason.
 4. For npm, name the project's `release.yml` as the package's trusted publisher.
 5. Merge that. Then put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
+6. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
+
+## Leave generated files out of CodeQL
+
+A project that commits the output of another program, such as a built Storybook, can name those folders in `.github/pipeline.json`:
+
+```json
+"unscanned": [
+  {
+    "folder": "site/pages/*/public/library/",
+    "reason": "Built by Storybook. Our own code is in src/."
+  }
+]
+```
+
+- A star stands for one part of the path. A top folder, `.github` and the whole repository are refused, and so is an entry without a reason.
+- It leaves files out of a security scan, so an owner approves each entry.
+- The list of the target branch counts. An entry works only after its pull request has merged, so a pull request cannot hide its own code.
+- The job Settings of the scan prints what is left out and why. Every other check stays the same. Go is always scanned whole.
+
+## Sign the checksums of a release
+
+Every release is signed with Sigstore. A project whose users check files with OpenPGP can have that too: `SHA256SUMS`, the checksums of the built files, and its signature `SHA256SUMS.asc`, on the GitHub release.
+
+1. In `.github/pipeline.json`, name the fingerprint of the primary key: `"checksums": { "openpgp": "<40 characters>" }`. The project needs `build`, and `github-release` in `publish`.
+2. Make the environment `publish` on the repository, and let only tags that start with `v` use it. Add the signing key to it as the secret `SIGNING_OPENPGP_SUBKEY`: armored, without a passphrase, and best a subkey that can only sign.
+3. In `release.yml`, add this line under `secrets:`: `SIGNING_OPENPGP_SUBKEY: ${{ secrets.SIGNING_OPENPGP_SUBKEY }}`.
+
+One job holds the key, and it runs no code and no command of the project. A missing key, or another key than the settings name, stops the release before anything is published.
+
+## Tell other repositories about a release
+
+`tell` in `.github/pipeline.json` names repositories of the same organization that get a message (`repository_dispatch`) after a release. A name alone sends `deploy`. To send another message, give both:
+
+```json
+"tell": ["website", { "repository": "packages", "message": "program-released" }]
+```
+
+The message holds `program`, the name of the repository that was released, and `tag`.
+
+## Who may approve
+
+- **An owner or admin** approves anything: their own work, internal work, and work from the public.
+- **A release manager**, which includes a personal AI agent directed by an owner or release manager, approves their own work and internal work, never work from the public. A release manager who is a person has the maintain role on the repository, through the team `release-managers`. An AI agent works through its owner's account.
+- **Internal developers and the public** open pull requests and approve nothing. On a public repository, internal developers get the triage role, through a team. It tells the queue that a pull request from their fork is internal work, which a release manager may approve.
+- **The release of 1.0.0** is an owner's decision, so only an owner approves it.
+
+An approval is an approving review of the head commit, or the label `release`. The label does not count on a pull request from a fork. After another push, approve again.
+
+Nobody bypasses a test, in any role. Only an owner approves an exception, case by case. The release tests that a merge starts are never bypassed, unless a release is stuck or in a circular dependency and an owner approves that one case.
 
 ## About this repository
 

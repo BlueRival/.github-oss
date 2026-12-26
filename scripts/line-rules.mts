@@ -2,7 +2,7 @@
 // main_v<major> an older one that is still maintained. Everything that differs between lines
 // is decided here, from the name of the branch, so no other code names a major version.
 
-import { compare, parseVersion, type Scope } from './release-rules.mts';
+import { compare, parseVersion, type Step } from './release-rules.mts';
 
 /** A release line: the newest one, or the one of an older major version. */
 export type Line =
@@ -34,7 +34,7 @@ export function branchOf(major: number): string {
  * Throws when the next version does not belong on the line: a major change on the branch of
  * an older major version would take the number of the major version after it.
  */
-export function assertOnLine(line: Line, next: string, scope: Scope): void {
+export function assertOnLine(line: Line, next: string, scope: Step): void {
   const [major] = parseVersion(next);
   if (!line.newest && major !== line.major) {
     throw new Error(

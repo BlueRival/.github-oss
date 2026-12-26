@@ -20,6 +20,8 @@ describe('parseSettings', () => {
       outside: [],
       nightly: [],
       tell: [],
+      approvedUpdates: [],
+      unscanned: [],
     });
   });
 
@@ -30,6 +32,11 @@ describe('parseSettings', () => {
     [
       'an unknown system',
       { ...SMALLEST, test: { run: 'x', on: [{ system: 'beos' }] } },
+      'test.on.0.system',
+    ],
+    [
+      'an Intel Mac',
+      { ...SMALLEST, test: { run: 'x', on: [{ system: 'macos-x64' }] } },
       'test.on.0.system',
     ],
     [
@@ -48,12 +55,109 @@ describe('parseSettings', () => {
       'real: needs "build"',
     ],
     [
+      'a release time limit without npm',
+      { ...SMALLEST, releaseTimeMinutes: 6 },
+      'releaseTimeMinutes: needs npm',
+    ],
+    [
       'a repository with a path',
       { ...SMALLEST, tell: ['other/website'] },
       'tell.0',
     ],
   ])('refuses %s, and names the field', (_, settings, field) => {
     expect(() => parseSettings(settings)).toThrow(field);
+  });
+});
+
+describe('parseSettings, on what a release signs and sends', () => {
+  const FINGERPRINT = '0123456789ABCDEF0123456789ABCDEF01234567';
+  const RELEASED = {
+    ...SMALLEST,
+    build: { run: 'make archives', files: 'dist/*.tar.gz' },
+    publish: ['github-release'],
+  };
+
+  it('reads the key that signs the checksums', () => {
+    expect(
+      parseSettings({ ...RELEASED, checksums: { openpgp: FINGERPRINT } })
+        .checksums,
+    ).toEqual({ openpgp: FINGERPRINT });
+  });
+
+  it.each([
+    ['a short key id', { ...RELEASED, checksums: { openpgp: 'ABCDEF01' } }],
+    ['no key', { ...RELEASED, checksums: {} }],
+    [
+      'checksums without files',
+      { ...SMALLEST, checksums: { openpgp: FINGERPRINT } },
+    ],
+    [
+      'checksums without a GitHub release to put them on',
+      { ...RELEASED, publish: [], checksums: { openpgp: FINGERPRINT } },
+    ],
+  ])('refuses %s', (_, settings) => {
+    expect(() => parseSettings(settings)).toThrow('checksums');
+  });
+
+  it('sends "deploy", or the message that the settings name', () => {
+    expect(
+      parseSettings({
+        ...SMALLEST,
+        tell: [
+          'website',
+          { repository: 'packages', message: 'program-released' },
+        ],
+      }).tell,
+    ).toEqual([
+      { repository: 'website', message: 'deploy' },
+      { repository: 'packages', message: 'program-released' },
+    ]);
+  });
+
+  it.each(['', 'two words', 'a'.repeat(101)])(
+    'refuses the message "%s"',
+    message => {
+      expect(() =>
+        parseSettings({ ...SMALLEST, tell: [{ repository: 'site', message }] }),
+      ).toThrow('tell.0');
+    },
+  );
+});
+
+describe('parseSettings, on folders that CodeQL leaves out', () => {
+  const REASON = 'Built by another program.';
+  const parse = (folder: string, reason = REASON) =>
+    parseSettings({ ...SMALLEST, unscanned: [{ folder, reason }] }).unscanned;
+
+  it.each(['site/pages/*/public/library/', 'site/demo/', 'docs/v1.2/api/'])(
+    'takes %s',
+    folder => {
+      expect(parse(folder)).toStrictEqual([{ folder, reason: REASON }]);
+    },
+  );
+
+  it.each([
+    ['the whole repository', '/'],
+    ['the whole repository, as a pattern', '*/'],
+    ['any depth', 'site/**/library/'],
+    ['a top folder', 'src/'],
+    ['every folder of a top folder', 'src/*/'],
+    ['a folder below any top folder', '*/library/'],
+    ['the workflows', '.github/workflows/'],
+    ['a way out of the repository', 'site/../src/'],
+    ['the folder itself', 'site/./'],
+    ['a path from the root', '/site/demo/'],
+    ['part of a name', 'site/lib*/'],
+    ['a file', 'site/demo.js'],
+  ])('refuses %s', (_, folder) => {
+    expect(() => parse(folder)).toThrow('unscanned.0.folder');
+  });
+
+  it('refuses an entry without a reason in words', () => {
+    expect(() => parse('site/demo/', ' ')).toThrow('unscanned.0.reason');
+    expect(() =>
+      parseSettings({ ...SMALLEST, unscanned: [{ folder: 'site/demo/' }] }),
+    ).toThrow('unscanned.0.reason');
   });
 });
 

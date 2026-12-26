@@ -15,6 +15,7 @@ jobs:
     outputs:
       codeql: ${{ steps.read.outputs.codeql }}
       npm: ${{ steps.read.outputs.npm }}
+      config: ${{ steps.config.outputs.config }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +32,20 @@ jobs:
             grep '^codeql=' "$RUNNER_TEMP/settings"
             if [ -f package-lock.json ]; then echo npm=true; else echo npm=false; fi
           } >> "$GITHUB_OUTPUT"
+      # The folders left out are those that the target branch names, never those of the pull
+      # request. Settings that cannot be read leave nothing out.
+      - name: Folders that CodeQL leaves out
+        id: config
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          settings="$(gh api --method GET "repos/$REPO/contents/.github/pipeline.json" -f ref="$TARGET" \
+            -H 'Accept: application/vnd.github.raw+json')" || settings=''
+          config="$(node "$TOOLS/scan-config.mts" <<< "$settings")"
+          echo "config=$config" >> "$GITHUB_OUTPUT"
 
   audit:
     name: Known vulnerabilities
@@ -66,6 +81,8 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
           queries: security-and-quality
+          # Go is built for its scan, and CodeQL then ignores the list.
+          config: ${{ matrix.language != 'go' && needs.plan.outputs.config || '' }}
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}

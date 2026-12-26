@@ -17,13 +17,12 @@ const RUNNERS = {
   linux: { runner: 'ubuntu-latest', label: '' },
   'linux-arm64': { runner: 'ubuntu-24.04-arm', label: 'Linux arm64' },
   'macos-arm64': { runner: 'macos-latest', label: 'macOS arm64' },
-  'macos-x64': { runner: 'macos-15-intel', label: 'macOS Intel' },
 } as const;
 
 const FREEBSD = /^freebsd-(?<release>\d{2}\.\d)$/u;
 
 const systemSchema = z.union([
-  z.enum(['linux', 'linux-arm64', 'macos-arm64', 'macos-x64']),
+  z.enum(['linux', 'linux-arm64', 'macos-arm64']),
   z.templateLiteral(['freebsd-', z.string().regex(/^\d{2}\.\d$/u)]),
 ]);
 
@@ -36,6 +35,25 @@ const placeSchema = z.strictObject({
 });
 
 const placesSchema = z.array(placeSchema).min(1).max(MAX_LIST);
+
+// A folder below a top folder, such as site/pages/*/library/. A star stands for one whole part.
+// The first and the last part are names, so no entry covers the repository or a top folder.
+const FOLDER =
+  /^(?:[\w-][\w.-]*\/)(?:(?:[\w-][\w.-]*|\*)\/)*(?:[\w-][\w.-]*\/)$/u;
+
+const repositorySchema = textSchema.regex(/^[\w.-]+$/u);
+
+// GitHub takes the name of a message (event_type) of at most 100 characters.
+const toldSchema = z.union([
+  repositorySchema.transform(repository => ({
+    repository,
+    message: 'deploy',
+  })),
+  z.strictObject({
+    repository: repositorySchema,
+    message: z.string().regex(/^[\w.-]{1,100}$/u),
+  }),
+]);
 
 const settingsSchema = z.strictObject({
   /** The file that holds the version. */
@@ -66,21 +84,50 @@ const settingsSchema = z.strictObject({
     .array(z.enum(['npm', 'github-release']))
     .max(MAX_LIST)
     .default([]),
+  /**
+   * The release holds SHA256SUMS of its files, and its OpenPGP signature. This is the fingerprint
+   * of the primary key. The key is the secret SIGNING_OPENPGP_SUBKEY of the environment "publish".
+   */
+  checksums: z
+    .strictObject({ openpgp: textSchema.regex(/^[0-9A-F]{40}$/u) })
+    .exactOptional(),
   /** The languages CodeQL reads. The workflow files are always read. */
   codeql: z
     .array(z.enum(['javascript-typescript', 'go', 'python']))
+    .default([]),
+  /**
+   * Folders of generated files that CodeQL leaves out, each with the reason. The list of the
+   * target branch counts, so a pull request cannot hide its own code. Go is built for its scan,
+   * and is always scanned whole.
+   */
+  unscanned: z
+    .array(
+      z.strictObject({
+        folder: textSchema.regex(FOLDER),
+        reason: commandSchema,
+      }),
+    )
+    .max(MAX_LIST)
     .default([]),
   /** Checks of other companies that a merge waits for. */
   outside: z.array(z.enum(['sonarcloud', 'socket'])).default([]),
   /** How long the checks may take. Longer gives a warning, never a failure. */
   testTimeMinutes: z.int().min(1).max(600).exactOptional(),
+  /** How long a release may take, from the merge to npm. Longer gives a warning. */
+  releaseTimeMinutes: z.int().min(1).max(600).exactOptional(),
   /** Commands of the scheduled run. Files they change become a pull request. */
   nightly: z.array(commandSchema).max(MAX_LIST).default([]),
-  /** Repositories of the same organization that get a "deploy" signal after a release. */
-  tell: z
+  /**
+   * Branches of updates that a scheduled job makes from code that an admin approved. The queue
+   * takes their pull requests without a new approval when the release bot opened, pushed and
+   * labeled them (admission-rules.mts).
+   */
+  approvedUpdates: z
     .array(textSchema.regex(/^[\w.-]+$/u))
     .max(MAX_LIST)
     .default([]),
+  /** Repositories of the same organization that get a message after a release. */
+  tell: z.array(toldSchema).max(MAX_LIST).default([]),
 });
 
 export type Settings = z.output<typeof settingsSchema>;
@@ -112,6 +159,23 @@ export function parseSettings(input: Unchecked): Settings {
   if (settings.build === undefined && settings.publish.includes('npm')) {
     throw new Error(
       '.github/pipeline.json is not valid:\n  publish: npm needs "build", which makes the package',
+    );
+  }
+  if (
+    settings.checksums !== undefined &&
+    (settings.build === undefined ||
+      !settings.publish.includes('github-release'))
+  ) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  checksums: needs "build", which makes the files, and github-release in "publish", which holds them',
+    );
+  }
+  if (
+    settings.releaseTimeMinutes !== undefined &&
+    !settings.publish.includes('npm')
+  ) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  releaseTimeMinutes: needs npm in "publish", which gives the time of the release',
     );
   }
   return settings;
