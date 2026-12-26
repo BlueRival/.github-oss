@@ -21,10 +21,10 @@ describe('target-settings.sh', () => {
     removeRepo(repo);
   });
 
-  function run(target: string) {
+  function run(target: string, ...first: readonly string[]) {
     const { status, stdout, stderr } = spawnSync(
       'bash',
-      [SCRIPT, target, 'main'],
+      [SCRIPT, target, 'main', ...first],
       { cwd: repo, encoding: 'utf8' },
     );
     return { status, stdout, stderr };
@@ -58,7 +58,45 @@ describe('target-settings.sh', () => {
   });
 
   it('fails when neither has any', () => {
-    expect(run('main_v1').status).not.toBe(0);
+    const { status, stderr } = run('main');
+
+    expect(status).toBe(1);
+    expect(stderr).toContain(`main has no ${FILE}`);
+  });
+
+  // The first pull request of a new repository is what puts the file on main.
+  it('prints those of the approved commit when no branch has any yet, and says so', () => {
+    git(repo, ['checkout', '-q', '-b', 'first']);
+    addSettings('first', 'of first');
+
+    expect(run('main', 'first')).toStrictEqual({
+      status: 0,
+      stdout: 'of first',
+      stderr: `main has no ${FILE} yet: using the one of the approved commit.\n`,
+    });
+  });
+
+  it.each(['main', 'main_v1'])(
+    'never prints those of the approved commit once main has some, for %s',
+    target => {
+      git(repo, ['checkout', '-q', '-b', 'change', 'main']);
+      addSettings('change', 'of change');
+      addSettings('main', 'of main');
+
+      expect(run(target, 'change').stdout).toBe('of main');
+    },
+  );
+
+  it('fails when the approved commit has none either', () => {
+    expect(run('main', 'main_v1').status).toBe(1);
+  });
+
+  it('fails when the default branch does not exist, whatever the approved commit has', () => {
+    git(repo, ['checkout', '-q', '-b', 'first']);
+    addSettings('first', 'of first');
+    git(repo, ['branch', '-D', 'main']);
+
+    expect(run('main_v1', 'first').status).not.toBe(0);
   });
 
   it('fails when the target branch does not exist', () => {
