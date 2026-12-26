@@ -15,6 +15,24 @@ An admin of the project does this once.
 5. Merge that. Then put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
 6. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
 
+## Leave generated files out of CodeQL
+
+A project that commits the output of another program, such as a built Storybook, can name those folders in `.github/pipeline.json`:
+
+```json
+"unscanned": [
+  {
+    "folder": "site/pages/*/public/library/",
+    "reason": "Built by Storybook. Our own code is in src/."
+  }
+]
+```
+
+- A star stands for one part of the path. A top folder, `.github` and the whole repository are refused, and so is an entry without a reason.
+- It leaves files out of a security scan, so an owner approves each entry.
+- The list of the target branch counts. An entry works only after its pull request has merged, so a pull request cannot hide its own code.
+- The job Settings of the scan prints what is left out and why. Every other check stays the same. Go is always scanned whole.
+
 ## Who may approve
 
 - **An owner or admin** approves anything: their own work, internal work, and work from the public.
