@@ -12,8 +12,9 @@ An admin of the project does this once.
 2. Copy `.github/workflows/approval.yml` and `.github/workflows/release.yml` from here. In `release.yml`, change the `uses:` line to `BlueRival/.github-oss/.github/workflows/oss.yml@<commit>`, with the full id of a commit on `main`.
 3. Write `.github/pipeline.json`. `scripts/settings-rules.mts` holds every setting, and a wrong one fails the first check with the reason.
 4. For npm, name the project's `release.yml` as the package's trusted publisher.
-5. Merge that. Then put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
-6. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
+5. Put the rule sets on the repository: `rules/apply.sh <owner/repository> <id of the bot's app>`.
+6. Merge that pull request through the queue. The label `release` does not work yet, because the workflows are not on `main`, so start the queue by hand from the branch: `gh workflow run release.yml --ref <branch> -f pull_request=<number>`. This first pull request brings the settings it is checked with, so it must come from a branch of the repository, not from a fork. If the repository releases in another way today, merge it that way and put the rule sets on right after.
+7. In the project's documents, give this command to check a published file. Without the last option it fails, because the files are signed here: `gh attestation verify <file> --repo <owner/repository> --signer-repo BlueRival/.github-oss`.
 
 ## Leave generated files out of CodeQL
 

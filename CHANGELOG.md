@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.8 - 2026-12-26
+
+- Fixed: the release queue merges the first pull request of a new repository, with the rule sets on.
+
 ## 0.0.7 - 2026-12-26
 
 - Fixed: `apt update` works while a new release is being uploaded.
