@@ -45,7 +45,7 @@ One job holds the key, and it runs no code and no command of the project. A miss
 
 ## Make repositories of packages for operating systems
 
-A project can make deb, rpm and Alpine packages, and get signed repositories of them that `apt`, `dnf` and `apk` install from. The checks of a pull request make them with test keys. The release does not publish them yet.
+A project can make deb, rpm and Alpine packages, and get signed repositories of them that `apt`, `dnf` and `apk` install from. The checks of a pull request make them with test keys. A release makes them with the real keys and uploads them over SSH.
 
 ```json
 "build": { "run": "make packages", "files": "dist/packages" },
@@ -62,7 +62,15 @@ A project can make deb, rpm and Alpine packages, and get signed repositories of 
 2. `openpgp` and `alpine` are the public keys that people install, as files in the pages. `sign` names the pages that get a signed copy next to them, such as `setup.sh.asc`.
 3. The commands of `real` run in a folder that holds the repositories: `<program>/apt`, `<program>/rpm`, `<program>/alpine`, and the pages. The two public keys there are those of the test keys, so an install works exactly as it does for a user.
 
-No command of the project ever runs where a real key is.
+To publish them:
+
+1. Add `packages` to `publish`, and the address to the settings: `"to": "<user>@<machine>:<port>"`. The machine takes `rsync`, and its root folder for that user is the root of the website.
+2. Make the environment `publish` on the repository, and let only the version tags use it. Give it the secrets `SIGNING_OPENPGP_SUBKEY`, `SIGNING_ALPINE_KEY` and `UPLOAD_SSH_KEY`, and the variable `UPLOAD_KNOWN_HOSTS`: the lines of the machine for `known_hosts`.
+3. In `release.yml`, pass on the three secrets under `secrets:`, each as `<name>: ${{ secrets.<name> }}`.
+
+A release builds and tests the packages again, because a program may have a newer release since the merge. Then it signs the packages it tested. A published package is never changed or deleted: a program whose packages are all published already is left out, and any other difference stops the release before anything is sent.
+
+No command of the project ever runs where a real key is, and the signing keys are never in the same job as the upload key.
 
 ## Tell other repositories about a release
 
