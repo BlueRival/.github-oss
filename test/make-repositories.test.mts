@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { docker, INSTALL, KINDS, MAKE, type Kind } from './package-kinds.mts';
+import { writeFreebsdBuild } from './freebsd-build.mts';
 import { write } from './repo.mts';
 
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url));
@@ -189,6 +190,28 @@ describe('test-keys.sh and make-repositories.sh', () => {
     expect(readFileSync(join(server, 'setup.sh.asc'), 'utf8')).toContain(
       'new setup',
     );
+  });
+
+  it('signs FreeBSD repositories, and tells the same package of another system apart', () => {
+    rmSync(join(built, 'sample'), { recursive: true });
+    const folder = join(built, 'sample/freebsd');
+    writeFreebsdBuild(join(folder, '15-amd64'), 'FreeBSD:15:amd64', ['1.0']);
+    const first = make();
+    expect(first.status, first.stderr).toBe(0);
+
+    writeFreebsdBuild(join(folder, '15-arm64'), 'FreeBSD:15:aarch64', ['1.0']);
+    const second = make();
+    expect(second.status, second.stderr).toBe(0);
+
+    expect(second.stdout).not.toContain('left out');
+    for (const abi of ['FreeBSD:15:amd64', 'FreeBSD:15:aarch64']) {
+      expect(
+        existsSync(
+          join(repositories, 'sample/freebsd', abi, 'All/sample-1.0.pkg'),
+        ),
+      ).toBe(true);
+    }
+    expect(make().stdout).toContain('sample is left out');
   });
 
   it.each([

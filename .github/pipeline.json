@@ -4,7 +4,7 @@
   "check": [
     "npm run format:check",
     "npm run typecheck",
-    "shellcheck -x scripts/*.sh scripts/packages/*.sh rules/*.sh",
+    "shellcheck -x scripts/*.sh scripts/packages/*.sh rules/*.sh test/*.sh",
     "test \"$HOOK_BEFORE_CHECK\" = ran"
   ],
   "test": {
@@ -12,6 +12,11 @@
     "on": [
       {
         "node": "26"
+      },
+      {
+        "system": "freebsd-15.1",
+        "node": "26",
+        "run": "sh test/freebsd-repository.sh"
       }
     ]
   },

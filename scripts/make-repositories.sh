@@ -7,8 +7,10 @@
 # The build made, for each program:   <program>/deb/*.deb
 #                                     <program>/rpm/*.rpm
 #                                     <program>/apk/<CPU type>/*.apk
+#                                     <program>/freebsd/<any name>/, one for each system and CPU
+#                                       type, as "pkg repo" makes it: All/*.pkg and the catalog
 # and in pages/ the files that belong to no program, such as the public keys and a setup script.
-# The repositories are at <program>/apt, rpm and alpine. The folder may hold the published ones,
+# The repositories are at <program>/apt, rpm, alpine and freebsd/<ABI>. The folder may hold the published ones,
 # which then get the new packages. Afterwards <folder of the repositories>.pages lists the pages.
 #
 # NAME, OPENPGP, ALPINE and SIGN come from the setting "packages": the name that apt shows, the
@@ -49,13 +51,23 @@ cmp -s "$work/keys/alpine.public" "$built/pages/$ALPINE" || fail "The Alpine key
 cp "$secret/openpgp.secret" "$secret/alpine.secret" "$work/keys/"
 cp "$built/pages/$OPENPGP" "$work/keys/openpgp.public"
 
-# Whether each package of the program is in its repositories already, by its name.
+# Whether each package of the program is in its repositories already. An Alpine and a FreeBSD
+# package have the same name on every CPU type, so those are looked for in their own folder.
 published() {
-  local file found=''
-  while IFS= read -r -d '' file; do
+  local file abi found=''
+  for file in "$1"deb/*.deb "$1"rpm/*.rpm "$1"apk/*/*.apk "$1"freebsd/*/All/*.pkg; do
+    [ -f "$file" ] || continue
     found=yes
-    [ -n "$(find "$2" -type f -name "$(basename "$file")" -print -quit 2> /dev/null)" ] || return 1
-  done < <(find "$1" -type f -print0)
+    case "$file" in
+      *.deb) [ -n "$(find "$2/apt" -name "${file##*/}" 2> /dev/null)" ] || return 1 ;;
+      *.rpm) [ -n "$(find "$2/rpm" -name "${file##*/}" 2> /dev/null)" ] || return 1 ;;
+      *.apk) [ -f "$2/alpine/$(basename "$(dirname "$file")")/${file##*/}" ] || return 1 ;;
+      *)
+        abi="$(node "$here/freebsd-repository.mts" abi "${file%/All/*}")"
+        [ -f "$2/freebsd/$abi/All/${file##*/}" ] || return 1
+        ;;
+    esac
+  done
   [ -n "$found" ]
 }
 
@@ -65,8 +77,8 @@ for folder in "$built"/*/; do
   [ "$program" != pages ] || continue
   for kind in "$folder"*; do
     case "${kind##*/}" in
-      deb | rpm | apk) ;;
-      *) fail "$program/${kind##*/} is no kind of package: deb, rpm or apk." ;;
+      deb | rpm | apk | freebsd) ;;
+      *) fail "$program/${kind##*/} is no kind of package: deb, rpm, apk or freebsd." ;;
     esac
   done
   if published "$folder" "$repositories/$program"; then
@@ -82,6 +94,13 @@ for folder in "$built"/*/; do
     echo "$program:"
     NAME="$NAME" KEY_NAME="$(basename "$ALPINE" .pub)" \
       bash "$here/package-repository.sh" "$kind" "$folder${pair%:*}" "$target" "$work/keys"
+  done
+  for catalog in "$folder"freebsd/*/; do
+    [ -d "$catalog" ] || continue
+    abi="$(node "$here/freebsd-repository.mts" abi "$catalog")"
+    mkdir -p "$repositories/$program/freebsd/$abi"
+    echo "$program:"
+    node "$here/freebsd-repository.mts" sign "$catalog" "$repositories/$program/freebsd/$abi" "$work/keys/alpine.secret"
   done
 done
 

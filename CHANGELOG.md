@@ -1,5 +1,10 @@
 # Change log
 
+## 0.0.6 - 2026-12-26
+
+- Added: FreeBSD packages in `packages`, signed without a FreeBSD machine.
+- Fixed: a program was left out as published when only another CPU type of it was.
+
 ## 0.0.5 - 2026-12-26
 
 - Added: `packages` in `publish`, which signs package repositories and uploads them.
