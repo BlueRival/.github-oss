@@ -17,6 +17,12 @@ describe('check.yml', () => {
     expect(real).toContain("needs.repositories.result == 'skipped'");
   });
 
+  // With an input for the commit, a run on main could check out code that nobody approved.
+  it('takes no input: it checks the commit of the run', () => {
+    expect(WORKFLOW).toContain('on:\n  workflow_call:\n\npermissions:');
+    expect(WORKFLOW).not.toMatch(/inputs\.|^ +ref:/mu);
+  });
+
   it('holds no key: no job of it reads a secret', () => {
     expect(WORKFLOW).not.toMatch(/secrets\.|^ {4}environment:/mu);
   });

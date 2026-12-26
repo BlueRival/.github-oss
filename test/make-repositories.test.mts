@@ -156,6 +156,41 @@ describe('test-keys.sh and make-repositories.sh', () => {
     expect(install('apt')).toMatchObject({ status: 0, stdout: '1.1\n' });
   });
 
+  // The whole way of two releases. The second starts from what the first one uploaded.
+  it('makes a release that people install, and then the next one from what is published', () => {
+    const server = join(work, 'server');
+    mkdirSync(server);
+    const upload = () =>
+      run('upload-packages.sh', [repositories, server], {
+        PAGES: readFileSync(`${repositories}.pages`, 'utf8'),
+      });
+    expect(make().status).toBe(0);
+    const one = upload();
+    expect(one.status, one.stderr).toBe(0);
+
+    rmSync(repositories, { recursive: true });
+    cpSync(server, repositories, { recursive: true });
+    rmSync(join(built, 'sample'), { recursive: true });
+    const pages = join(work, 'pages');
+    cpSync(join(built, 'pages'), pages, { recursive: true });
+    build(built, '1.1');
+    cpSync(pages, join(built, 'pages'), { recursive: true });
+    write(built, 'pages/setup.sh', '#!/bin/sh\necho new setup\n');
+    const made = make();
+    expect(made.status, made.stderr).toBe(0);
+    const two = upload();
+    expect(two.status, two.stderr).toBe(0);
+
+    rmSync(repositories, { recursive: true });
+    cpSync(server, repositories, { recursive: true });
+    for (const kind of KINDS) {
+      expect(install(kind)).toMatchObject({ status: 0, stdout: '1.1\n' });
+    }
+    expect(readFileSync(join(server, 'setup.sh.asc'), 'utf8')).toContain(
+      'new setup',
+    );
+  });
+
   it.each([
     ['OpenPGP', 'openpgp.secret'],
     ['Alpine', 'alpine.secret'],

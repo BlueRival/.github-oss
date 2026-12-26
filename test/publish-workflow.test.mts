@@ -20,7 +20,7 @@ describe('publish.yml', () => {
   // GitHub skips a job when any job before it was skipped, also one it does not name, unless its
   // condition says otherwise. The job "checksums" is skipped in most projects, so a job after it
   // without its own condition would never publish, and nothing would fail.
-  it.each(['ready', 'npm', 'time', 'github', 'tell'])(
+  it.each(['ready', 'npm', 'time', 'sign', 'github', 'tell'])(
     'runs %s although a job before it was skipped',
     id => {
       expect(JOBS.get(id)).toMatch(
@@ -29,15 +29,39 @@ describe('publish.yml', () => {
     },
   );
 
-  it('gives the OpenPGP key to one job, which checks out no project and runs none of it', () => {
-    const holders = [...JOBS]
-      .filter(([, text]) => text.includes('secrets.SIGNING_OPENPGP_SUBKEY'))
+  const holdersOf = (secret: string): readonly string[] =>
+    [...JOBS]
+      .filter(([, text]) => text.includes(`secrets.${secret}`))
       .map(([id]) => id);
 
-    expect(holders).toEqual(['checksums']);
-    expect(JOBS.get('checksums')).toContain('    environment: publish\n');
-    expect(JOBS.get('checksums')).not.toMatch(
-      /actions\/checkout|\.github\/hooks|COMMAND/u,
+  it('never has a signing key and the upload key in the same job', () => {
+    expect(holdersOf('SIGNING_OPENPGP_SUBKEY')).toEqual(['checksums', 'sign']);
+    expect(holdersOf('SIGNING_ALPINE_KEY')).toEqual(['sign']);
+    expect(holdersOf('UPLOAD_SSH_KEY')).toEqual(['fetch', 'upload']);
+  });
+
+  it.each(['checksums', 'fetch', 'sign', 'upload'])(
+    'runs nothing of the project in %s, which holds a key',
+    id => {
+      expect(JOBS.get(id)).toContain('    environment: publish\n');
+      expect(JOBS.get(id)).toContain('    permissions: {}\n');
+      expect(JOBS.get(id)).not.toMatch(
+        /actions\/checkout|\.github\/hooks|COMMAND|SETUP/u,
+      );
+    },
+  );
+
+  it('signs only after the packages were built and tested in the same run', () => {
+    expect(JOBS.get('sign')).toContain("needs.packages.result == 'success'");
+    expect(JOBS.get('packages')).toContain(
+      'uses: ./.github/workflows/check.yml',
     );
+    expect(JOBS.get('packages')).not.toContain('secrets');
+    expect(JOBS.get('source')).toContain('name: The run is on the tag');
+  });
+
+  // Without this, a failed upload would still announce the version.
+  it.each(['github', 'tell'])('waits in %s for the upload', id => {
+    expect(JOBS.get(id)).toContain("(needs.upload.result == 'success' ||");
   });
 });

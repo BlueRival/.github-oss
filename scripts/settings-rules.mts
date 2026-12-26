@@ -69,6 +69,10 @@ const packagesSchema = z.strictObject({
   alpine: pageSchema.regex(/\.rsa\.pub$/u),
   /** The pages that get a signed copy next to them, such as a setup script. */
   sign: z.array(pageSchema).max(MAX_LIST).default([]),
+  /** Where a release goes, over SSH: <user>@<machine>:<port>. */
+  to: textSchema
+    .regex(/^[a-z][\w-]*@[a-z\d][a-z\d.-]*:\d{1,5}$/u)
+    .exactOptional(),
 });
 
 const settingsSchema = z.strictObject({
@@ -104,7 +108,7 @@ const settingsSchema = z.strictObject({
    */
   packages: packagesSchema.exactOptional(),
   publish: z
-    .array(z.enum(['npm', 'github-release']))
+    .array(z.enum(['npm', 'packages', 'github-release']))
     .max(MAX_LIST)
     .default([]),
   /**
@@ -200,6 +204,19 @@ export function parseSettings(input: Unchecked): Settings {
   ) {
     throw new Error(
       '.github/pipeline.json is not valid:\n  packages: needs "build", which makes them, and "real", which installs them from test repositories',
+    );
+  }
+  if (
+    settings.publish.includes('packages') &&
+    settings.packages?.to === undefined
+  ) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  publish: packages needs "packages" with "to", which says where they go',
+    );
+  }
+  if (settings.packages !== undefined && settings.checksums !== undefined) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  checksums: a project with "packages" has signed repositories in place of files on its release',
     );
   }
   if (settings.packages !== undefined && settings.publish.includes('npm')) {

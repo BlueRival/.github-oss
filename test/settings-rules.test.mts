@@ -295,6 +295,21 @@ describe('parseSettings, on package repositories', () => {
       'not both',
     ],
     [
+      'next to signed checksums',
+      {
+        ...PROJECT,
+        checksums: { openpgp: 'A'.repeat(40) },
+        publish: ['github-release'],
+      },
+      'checksums',
+    ],
+    ['published to nowhere', { ...PROJECT, publish: ['packages'] }, '"to"'],
+    [
+      'with an address that ssh would read as an option',
+      { ...PROJECT, packages: { ...PACKAGES, to: '-oProxyCommand=x@y:22' } },
+      'packages.to',
+    ],
+    [
       'with a key outside the pages',
       { ...PROJECT, packages: { ...PACKAGES, openpgp: '../sample.asc' } },
       'packages.openpgp',

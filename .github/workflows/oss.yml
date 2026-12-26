@@ -12,7 +12,17 @@ on:
       SIGNING_OPENPGP_SUBKEY:
         description: >-
           The OpenPGP key that signs the checksums of a release, from the environment "publish" of
-          the project. Only for a project with "checksums" in its settings.
+          the project. Only for a project with "checksums" or "packages" in its settings.
+        required: false
+      SIGNING_ALPINE_KEY:
+        description: >-
+          The RSA key that signs Alpine packages, from the environment "publish" of the project.
+          Only for a project with "packages" in its settings.
+        required: false
+      UPLOAD_SSH_KEY:
+        description: >-
+          The SSH key that uploads package repositories, from the environment "publish" of the
+          project. Only for a project with "packages" in its settings.
         required: false
 
 permissions:
@@ -87,12 +97,15 @@ jobs:
       pull-requests: read # the pull request that the tag merged
       id-token: write # proves to npm and to Sigstore which workflow is publishing
       attestations: write # stores the build provenance
+      security-events: write # stores what CodeQL finds, when the release checks packages
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
     secrets:
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
       SIGNING_OPENPGP_SUBKEY: ${{ secrets.SIGNING_OPENPGP_SUBKEY }}
+      SIGNING_ALPINE_KEY: ${{ secrets.SIGNING_ALPINE_KEY }}
+      UPLOAD_SSH_KEY: ${{ secrets.UPLOAD_SSH_KEY }}
 
   nightly:
     name: Nightly
