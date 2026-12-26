@@ -36,8 +36,9 @@ A project that commits the output of another program, such as a built Storybook,
 ## Who may approve
 
 - **An owner or admin** approves anything: their own work, internal work, and work from the public.
-- **A release manager**, which includes a personal AI agent directed by an owner or release manager, approves their own work and internal work, never work from the public. The queue accepts only accounts with the admin role until [issue 49](https://github.com/BlueRival/.github-oss/issues/49) is done. An AI agent works through its owner's account.
-- **Internal developers and the public** open pull requests and approve nothing.
+- **A release manager**, which includes a personal AI agent directed by an owner or release manager, approves their own work and internal work, never work from the public. A release manager who is a person has the maintain role on the repository, through the team `release-managers`. An AI agent works through its owner's account.
+- **Internal developers and the public** open pull requests and approve nothing. On a public repository, internal developers get the triage role, through a team. It tells the queue that a pull request from their fork is internal work, which a release manager may approve.
+- **The release of 1.0.0** is an owner's decision, so only an owner approves it.
 
 An approval is an approving review of the head commit, or the label `release`. The label does not count on a pull request from a fork. After another push, approve again.
 

@@ -1,6 +1,11 @@
-// Who lets a pull request into the release queue. Only an admin of the repository does, and
-// only by approving the commit that is the head of the pull request now. The write role is not
-// enough, and the release bot does not admit its own work, with one exception.
+// Who lets a pull request into the release queue, always by approving the commit that is the head
+// of the pull request now:
+//
+// - an owner, who has the admin role, any pull request;
+// - a release manager, who has the maintain role, internal work only (forReleaseManagers).
+//
+// The write role is not enough, and the release bot does not admit its own work, with one
+// exception.
 //
 // The exception is an update that a scheduled job of the project makes from code that an admin
 // already approved. The project names its branch in "approvedUpdates" of .github/pipeline.json,
@@ -13,7 +18,7 @@
 /** One approval: who gave it, their role in the repository, and the commit it was given on. */
 export interface Approval {
   readonly login: string;
-  /** The role as GitHub gives a collaborator's permission: admin, write, read or none. */
+  /** The role that GitHub gives a collaborator: admin, maintain, write, triage, read or none. */
   readonly role: string;
   readonly commit: string;
   readonly by: 'review' | 'label' | 'hand';
@@ -36,7 +41,42 @@ export interface Asked {
   readonly head: string;
   readonly bot: string;
   readonly fork: boolean;
+  /** Whether the approval of a release manager counts for it (forReleaseManagers). */
+  readonly releaseManagers: boolean;
   readonly update?: Update;
+}
+
+/** Where the work of a pull request comes from, and whether it is to be released as 1.0.0. */
+export interface Work {
+  readonly fork: boolean;
+  /** The branch of this repository that the queue works on. */
+  readonly branch: string;
+  /** The role in this repository of who opened the pull request. */
+  readonly authorRole: string;
+  readonly stable: boolean;
+}
+
+// The roles that internal people get. Everyone has the role read on a public repository.
+const INTERNAL_ROLES = new Set(['triage', 'write', 'maintain', 'admin']);
+
+// The queue copies the commits of a fork to a branch of this repository with this name.
+const CARRIER = /^fork\//u;
+
+/**
+ * Whether a release manager may approve the work: internal work, but not the release of 1.0.0,
+ * which an owner decides. Only internal people can push a branch of this repository. Work from a
+ * fork is internal when its author has a role that the public never has.
+ */
+export function forReleaseManagers({
+  fork,
+  branch,
+  authorRole,
+  stable,
+}: Work): boolean {
+  const internal = fork
+    ? INTERNAL_ROLES.has(authorRole)
+    : !CARRIER.test(branch);
+  return internal && !stable;
 }
 
 const isApprovedUpdate = ({ head, bot, fork, update }: Asked): boolean =>
@@ -48,20 +88,21 @@ const isApprovedUpdate = ({ head, bot, fork, update }: Asked): boolean =>
   update.approvedUpdates.includes(update.branch);
 
 /**
- * Who lets the pull request in: the admin who approved the head commit, or the bot for an approved
- * update. Undefined when nobody does.
+ * Who lets the pull request in: the owner or release manager who approved the head commit, or the
+ * bot for an approved update. Undefined when nobody does.
  */
 export function admittedBy(
   approvals: readonly Approval[],
   asked: Asked,
 ): string | undefined {
-  const { head, bot, fork } = asked;
+  const { head, bot, fork, releaseManagers } = asked;
+  const roles = releaseManagers ? ['admin', 'maintain'] : ['admin'];
   const byBot = isApprovedUpdate(asked);
   return approvals.find(
     approval =>
       approval.commit === head &&
       (approval.login === bot
         ? byBot && approval.by === 'label'
-        : approval.role === 'admin' && !(fork && approval.by === 'label')),
+        : roles.includes(approval.role) && !(fork && approval.by === 'label')),
   )?.login;
 }

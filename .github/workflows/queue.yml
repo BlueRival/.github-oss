@@ -5,9 +5,10 @@ name: Queue
 # the default branch's workflow file and the scripts of this repository, and it only reads the
 # pull request with git: no code of a pull request runs here.
 #
-# An admin lets a pull request in: by approving its head commit, by adding the label "release"
-# to a branch of this repository, or by starting this workflow by hand with its number. The one
-# exception is an update that the project approved in advance: see admission-rules.mts.
+# An owner or a release manager lets a pull request in: by approving its head commit, by adding
+# the label "release" to a branch of this repository, or by starting this workflow by hand with its
+# number. A release manager does so for internal work only. The one exception is an update that
+# the project approved in advance: see admission-rules.mts.
 on:
   workflow_call:
     secrets:
@@ -105,7 +106,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       # Every approval there is goes in, each with the commit it was given on. Which one counts
       # is decided by admission-rules.mts.
-      - name: Approved by an admin
+      - name: Approved by an owner or a release manager
         id: approved
         if: steps.pr.outputs.open == 'true'
         env:
@@ -122,8 +123,16 @@ jobs:
           TOOLS: ${{ steps.tools.outputs.scripts }}
           STABLE: ${{ github.event.inputs.stable == 'true' }}
         run: |
+          # GitHub counts the role maintain as write in "permission", and names it in "role_name".
+          role_of() {
+            local role
+            # On an error, gh prints the answer of GitHub, which is not a role.
+            role="$(gh api "repos/$REPO/collaborators/$1/permission" \
+              --jq 'if .permission == "admin" then "admin" else .role_name end' 2>/dev/null)" || role=none
+            echo "$role"
+          }
           approval() {
-            role="$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null || true)"
+            role="$(role_of "$1")"
             jq -n --arg login "$1" --arg role "$role" --arg commit "$2" --arg by "$3" \
               '{login: $login, role: $role, commit: $commit, by: $by}'
           }
@@ -167,9 +176,14 @@ jobs:
             done
             export AUTHOR APPROVED_UPDATES PUSHER PUSHED
           fi
+          AUTHOR_ROLE=''
+          if [ "$FORK" = true ]; then
+            AUTHOR_ROLE="$(role_of "$(jq -r .author.login "$RUNNER_TEMP/pull-request.json")")"
+          fi
+          export AUTHOR_ROLE
           by="$(APPROVALS="$(cat "$RUNNER_TEMP/approvals.json")" node "$TOOLS/admission.mts")"
           if [ -z "$by" ]; then
-            echo "Not in the queue: no admin approved $HEAD, the head commit now."
+            echo "Not in the queue: nobody who may approve it approved $HEAD, the head commit now."
             exit 0
           fi
           echo "Approved by $by."

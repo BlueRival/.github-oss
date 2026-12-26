@@ -1,13 +1,15 @@
-// Prints the admin whose approval lets a pull request into the release queue, or nothing when
-// no approval counts. HEAD is the head commit of the pull request now, BOT_NAME the login of
-// the release bot, FORK whether the pull request comes from a fork, and APPROVALS a JSON list of
-// approvals, each with the login, the role in the repository, the commit it was given on, and
-// how it was given. For an update that the project approved in advance (admission-rules.mts):
-// AUTHOR opened the pull request, BRANCH is its branch, PUSHER pushed to it last, PUSHED is the
-// commit they pushed, and APPROVED_UPDATES is the JSON list of branches from the settings.
+// Prints the owner or release manager whose approval lets a pull request into the release queue,
+// or nothing when no approval counts (admission-rules.mts). HEAD is the head commit of the pull
+// request now, BOT_NAME the login of the release bot, FORK whether the pull request comes from a
+// fork, BRANCH the branch the queue works on, AUTHOR_ROLE the role of who opened a pull request
+// from a fork, STABLE whether it is to be released as 1.0.0, and APPROVALS a JSON list of
+// approvals, each with the login, the role in the repository, the commit it was given on, and how
+// it was given. For an update that the project approved in advance: AUTHOR opened the pull request,
+// PUSHER pushed to it last, PUSHED is the commit they pushed, and APPROVED_UPDATES is the JSON list
+// of branches from the settings.
 
 import { z } from 'zod';
-import { admittedBy } from './admission-rules.mts';
+import { admittedBy, forReleaseManagers } from './admission-rules.mts';
 import { parseWith } from './parse.mts';
 
 const MAX_TEXT = 200;
@@ -18,9 +20,11 @@ const environmentSchema = z.object({
   HEAD: z.string().max(MAX_TEXT),
   BOT_NAME: z.string().max(MAX_TEXT),
   FORK: z.enum(['true', 'false']),
+  STABLE: z.enum(['true', 'false']),
+  BRANCH: z.string().min(1).max(MAX_INPUT),
+  AUTHOR_ROLE: z.string().max(MAX_TEXT).default(''),
   APPROVALS: z.string().max(MAX_INPUT),
   AUTHOR: z.string().max(MAX_TEXT).default(''),
-  BRANCH: z.string().max(MAX_INPUT).default(''),
   PUSHER: z.string().max(MAX_TEXT).default(''),
   PUSHED: z.string().max(MAX_TEXT).default(''),
   APPROVED_UPDATES: z.string().max(MAX_INPUT).default('[]'),
@@ -45,6 +49,8 @@ try {
       HEAD: process.env['HEAD'],
       BOT_NAME: process.env['BOT_NAME'],
       FORK: process.env['FORK'],
+      STABLE: process.env['STABLE'],
+      AUTHOR_ROLE: process.env['AUTHOR_ROLE'],
       APPROVALS: process.env['APPROVALS'],
       AUTHOR: process.env['AUTHOR'],
       BRANCH: process.env['BRANCH'],
@@ -52,7 +58,7 @@ try {
       PUSHED: process.env['PUSHED'],
       APPROVED_UPDATES: process.env['APPROVED_UPDATES'],
     },
-    'HEAD, BOT_NAME, FORK, APPROVALS or a fact about the update is not valid',
+    'HEAD, BOT_NAME, FORK, STABLE, BRANCH, AUTHOR_ROLE, APPROVALS or a fact about the update is not valid',
   );
   const approvals = parseWith(
     approvalsSchema,
@@ -64,10 +70,17 @@ try {
     JSON.parse(input.APPROVED_UPDATES),
     'APPROVED_UPDATES is not a list of branches',
   );
+  const fork = input.FORK === 'true';
   const by = admittedBy(approvals, {
     head: input.HEAD,
     bot: input.BOT_NAME,
-    fork: input.FORK === 'true',
+    fork,
+    releaseManagers: forReleaseManagers({
+      fork,
+      branch: input.BRANCH,
+      authorRole: input.AUTHOR_ROLE,
+      stable: input.STABLE === 'true',
+    }),
     update: {
       author: input.AUTHOR,
       branch: input.BRANCH,
