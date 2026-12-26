@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.7 - 2026-12-26
+
+- Fixed: `apt update` works while a new release is being uploaded.
+
 ## 0.0.6 - 2026-12-26
 
 - Added: FreeBSD packages in `packages`, signed without a FreeBSD machine.
