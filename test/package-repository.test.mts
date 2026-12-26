@@ -233,6 +233,21 @@ describe('package-repository.sh', () => {
     });
   });
 
+  it('gives apt its index files by their checksum', () => {
+    const made = release('apt', makePackage('apt', '1.0', 'one'), ours);
+    expect(made.status, made.stderr).toBe(0);
+    const stable = join(work, 'repo', 'dists', 'stable');
+
+    const text = readFileSync(join(stable, 'Release'), 'utf8');
+    const hashes = readdirSync(
+      join(stable, 'main', 'binary-amd64', 'by-hash', 'SHA256'),
+    );
+
+    expect(text).toMatch(/^Acquire-By-Hash: yes$/mu);
+    expect(hashes).toHaveLength(2);
+    expect(hashes.filter(hash => !text.includes(hash))).toStrictEqual([]);
+  });
+
   it('refuses a kind it does not know', () => {
     const { status, stderr } = spawnSync(
       'bash',
