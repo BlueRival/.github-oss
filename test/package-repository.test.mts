@@ -7,9 +7,17 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  docker,
+  INSTALL,
+  KEY_NAME,
+  KINDS,
+  MAKE,
+  type Kind,
+} from './package-kinds.mts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 // These tests make real packages and signed repositories of them, and install from those with
@@ -18,67 +26,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 const SCRIPT = fileURLToPath(
   new URL('../scripts/package-repository.sh', import.meta.url),
 );
-const KINDS = ['apt', 'rpm', 'apk'] as const;
-type Kind = (typeof KINDS)[number];
-
-// The image of each kind, from the script itself, so the tests use what a release uses.
-const IMAGES = new Map(
-  [
-    ...readFileSync(SCRIPT, 'utf8').matchAll(
-      /^ {2}(?<kind>[a-z]+)\) image=(?<image>\S+) ;;$/gmu,
-    ),
-  ].map(({ groups }) => [groups?.['kind'], groups?.['image'] ?? '']),
-);
-
-const KEY_NAME = 'sample.rsa';
-const { uid, gid } = userInfo();
-const US = `${String(uid)}:${String(gid)}`;
-
-// Makes the package "sample" for this machine in /out. It installs one file with CONTENT.
-const MAKE: Readonly<Record<Kind, string>> = {
-  apt: `
-    arch="$(dpkg --print-architecture)"
-    mkdir -p /tmp/p/DEBIAN /tmp/p/usr/share/sample
-    echo "$CONTENT" > /tmp/p/usr/share/sample/text
-    printf 'Package: sample\\nVersion: %s\\nArchitecture: %s\\nMaintainer: Test <test@example.invalid>\\nDescription: Sample\\n' \\
-      "$VERSION" "$arch" > /tmp/p/DEBIAN/control
-    dpkg-deb --root-owner-group --build /tmp/p "/out/sample_\${VERSION}_$arch.deb" > /dev/null`,
-  rpm: `
-    printf 'Name: sample\\nVersion: %s\\nRelease: 1\\nSummary: Sample\\nLicense: MIT\\n%%description\\nSample\\n%%install\\nmkdir -p %%{buildroot}/usr/share/sample\\necho "%s" > %%{buildroot}/usr/share/sample/text\\n%%files\\n/usr/share/sample/text\\n' \\
-      "$VERSION" "$CONTENT" > /tmp/sample.spec
-    rpmbuild --quiet -bb --define '_topdir /tmp/rpm' /tmp/sample.spec > /dev/null 2>&1
-    cp /tmp/rpm/RPMS/*/*.rpm /out/`,
-  apk: `
-    arch="$(apk --print-arch)"
-    mkdir -p /tmp/d/usr/share/sample /tmp/c "/out/$arch"
-    echo "$CONTENT" > /tmp/d/usr/share/sample/text
-    (cd /tmp/d && find usr | tar --format=posix --no-recursion -T - -cf - | abuild-tar --hash | gzip -n -9 > /tmp/data.tar.gz)
-    printf 'pkgname = sample\\npkgver = %s-r0\\npkgdesc = Sample\\narch = %s\\nsize = 1\\nlicense = MIT\\ndatahash = %s\\n' \\
-      "$VERSION" "$arch" "$(sha256sum /tmp/data.tar.gz | cut -d' ' -f1)" > /tmp/c/.PKGINFO
-    (cd /tmp/c && tar --format=posix -cf - .PKGINFO | abuild-tar --cut | gzip -n -9 > /tmp/control.tar.gz)
-    cat /tmp/control.tar.gz /tmp/data.tar.gz > "/out/$arch/sample-$VERSION-r0.apk"`,
-};
-
-// Installs "sample" from the repository in /repo, trusting only the key in /keys, and prints the
-// file that it holds.
-const INSTALL: Readonly<Record<Kind, string>> = {
-  apt: `
-    rm -rf /etc/apt/sources.list.d/* /etc/apt/sources.list
-    cp /keys/openpgp.public /etc/apt/keyrings/sample.asc
-    echo 'deb [signed-by=/etc/apt/keyrings/sample.asc] file:///repo stable main' > /etc/apt/sources.list
-    apt-get update -qq -o APT::Update::Error-Mode=any -o APT::Sandbox::User=root
-    apt-get install -y -qq -o APT::Sandbox::User=root sample > /dev/null`,
-  rpm: `
-    rm -f /etc/yum.repos.d/*
-    printf '[sample]\\nname=sample\\nbaseurl=file:///repo/$basearch\\ngpgcheck=1\\nrepo_gpgcheck=1\\ngpgkey=file:///keys/openpgp.public\\n' > /etc/yum.repos.d/sample.repo
-    dnf install -y -q sample > /dev/null`,
-  apk: `
-    cp /keys/alpine.public "/etc/apk/keys/${KEY_NAME}.pub"
-    echo /repo > /etc/apk/repositories
-    apk update > /dev/null
-    apk add -q sample`,
-};
-
 // What each package manager says about a signature of a key that it does not trust.
 const REFUSAL: Readonly<Record<Kind, RegExp>> = {
   apt: /NO_PUBKEY|Missing key|not signed/u,
@@ -91,31 +38,6 @@ describe('package-repository.sh', () => {
   let ours = '';
   let other = '';
   let work = '';
-
-  // Runs as the user of this machine, who then owns the files it makes, or as root.
-  function docker(
-    user: 'us' | 'root',
-    kind: Kind,
-    script: string,
-    mounts: readonly string[],
-    environment: Readonly<Record<string, string>> = {},
-  ) {
-    const { status, stdout, stderr } = spawnSync(
-      'docker',
-      ['run', '--rm', '--network', 'none', '-e', 'HOME=/tmp']
-        .concat(['--user', user === 'root' ? '0' : US])
-        .concat(mounts.flatMap(mount => ['-v', mount]))
-        .concat(
-          Object.entries(environment).flatMap(([name, value]) => [
-            '-e',
-            `${name}=${value}`,
-          ]),
-        )
-        .concat([IMAGES.get(kind) ?? '', 'sh', '-euc', script]),
-      { encoding: 'utf8' },
-    );
-    return { status, stdout, stderr };
-  }
 
   // Test keys of both sorts, as a project has them.
   function makeKeys(name: string): string {

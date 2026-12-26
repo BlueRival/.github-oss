@@ -57,6 +57,20 @@ const toldSchema = z.union([
   }),
 ]);
 
+// A file in the pages of the build: no part of its path is hidden or leads up.
+const pageSchema = textSchema.regex(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/u);
+
+const packagesSchema = z.strictObject({
+  /** The name that apt shows for the repositories. */
+  name: textSchema.regex(/^[\w. -]+$/u),
+  /** The public keys that people install, as files in the pages. */
+  openpgp: pageSchema,
+  /** Every Alpine signature names its key by this file name. */
+  alpine: pageSchema.regex(/\.rsa\.pub$/u),
+  /** The pages that get a signed copy next to them, such as a setup script. */
+  sign: z.array(pageSchema).max(MAX_LIST).default([]),
+});
+
 const settingsSchema = z.strictObject({
   /** The file that holds the version, or number: 1, 2, 3, which is in no file, only in tags. */
   version: z.enum(['package.json', 'VERSION', 'number']),
@@ -84,6 +98,11 @@ const settingsSchema = z.strictObject({
     )
     .max(MAX_LIST)
     .default([]),
+  /**
+   * The build makes packages for operating systems, and signed repositories are made of them. The
+   * runs in "real" get test repositories (docs/design.md, "A repository of OS packages").
+   */
+  packages: packagesSchema.exactOptional(),
   publish: z
     .array(z.enum(['npm', 'github-release']))
     .max(MAX_LIST)
@@ -173,6 +192,19 @@ export function parseSettings(input: Unchecked): Settings {
   if (settings.build === undefined && settings.publish.includes('npm')) {
     throw new Error(
       '.github/pipeline.json is not valid:\n  publish: npm needs "build", which makes the package',
+    );
+  }
+  if (
+    settings.packages !== undefined &&
+    (settings.build === undefined || settings.real.length === 0)
+  ) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  packages: needs "build", which makes them, and "real", which installs them from test repositories',
+    );
+  }
+  if (settings.packages !== undefined && settings.publish.includes('npm')) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  packages: a project publishes to npm or has package repositories, not both',
     );
   }
   if (
