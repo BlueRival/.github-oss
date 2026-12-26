@@ -75,7 +75,7 @@ A repository publishes one package, with one exception: a project whose package 
 
 A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
 
-## A repository of OS packages (only the number versions are built)
+## A repository of OS packages (built, and used by no project yet)
 
 Some projects have no program of their own. They make deb, rpm, apk and FreeBSD packages from the releases of other repositories, and serve them from signed package repositories. SpliceFS/packages is the first.
 
@@ -104,8 +104,10 @@ Every signature is made over a file that exists already: the index of a reposito
 
 - The signing keys and the upload key are never in the same job. All of them are secrets of the project's environment `publish`.
 - One release at a time. The upload key opens one session at a time, so Fetch and Upload never run together.
-- A program whose newest release is published already is left out, and the run says so.
-- FreeBSD's `pkg repo` runs only on FreeBSD, so that part of Sign runs in a virtual machine, with this repository's script.
+- A program whose packages are all published already is left out, and the run says so. A published package never changes: any other difference stops the release before anything is sent.
+- The settings name the public keys that people install. A signing key that does not belong to them stops the release.
+- FreeBSD's `pkg repo` runs only on FreeBSD, so the project's build runs it, without a key. Its signature is plain RSA over the checksum of the catalog. So Sign adds the published packages to the catalog and signs it on Linux, and no FreeBSD machine ever holds a key.
+- Build, Test repositories and Test are the jobs that check a pull request. A release runs the same workflow on its tag.
 
 ### Why not the project's own commands with the key
 

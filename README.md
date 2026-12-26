@@ -45,7 +45,7 @@ One job holds the key, and it runs no code and no command of the project. A miss
 
 ## Make repositories of packages for operating systems
 
-A project can make deb, rpm and Alpine packages, and get signed repositories of them that `apt`, `dnf` and `apk` install from. The checks of a pull request make them with test keys. A release makes them with the real keys and uploads them over SSH.
+A project can make deb, rpm, Alpine and FreeBSD packages, and get signed repositories of them that `apt`, `dnf`, `apk` and `pkg` install from. The checks of a pull request make them with test keys. A release makes them with the real keys and uploads them over SSH.
 
 ```json
 "build": { "run": "make packages", "files": "dist/packages" },
@@ -58,9 +58,9 @@ A project can make deb, rpm and Alpine packages, and get signed repositories of 
 "real": [{ "name": "Install", "run": "make install-test", "on": [{}] }]
 ```
 
-1. `build` makes the packages, unsigned: `<program>/deb/*.deb`, `<program>/rpm/*.rpm` and `<program>/apk/<CPU type>/*.apk`. Everything that belongs to no program goes in `pages/`, such as the public keys and a setup script.
-2. `openpgp` and `alpine` are the public keys that people install, as files in the pages. `sign` names the pages that get a signed copy next to them, such as `setup.sh.asc`.
-3. The commands of `real` run in a folder that holds the repositories: `<program>/apt`, `<program>/rpm`, `<program>/alpine`, and the pages. The two public keys there are those of the test keys, so an install works exactly as it does for a user.
+1. `build` makes the packages, unsigned: `<program>/deb/*.deb`, `<program>/rpm/*.rpm`, `<program>/apk/<CPU type>/*.apk`, and for FreeBSD one folder in `<program>/freebsd/` for each system and CPU type, as `pkg repo` makes it without a key. A folder name has no colon. Everything that belongs to no program goes in `pages/`, such as the public keys and a setup script.
+2. `openpgp` and `alpine` are the public keys that people install, as files in the pages. The Alpine key signs the FreeBSD repositories too. `sign` names the pages that get a signed copy next to them, such as `setup.sh.asc`.
+3. The commands of `real` run in a folder that holds the repositories: `<program>/apt`, `<program>/rpm`, `<program>/alpine`, `<program>/freebsd/<ABI>`, and the pages. The two public keys there are those of the test keys, so an install works exactly as it does for a user.
 
 To publish them:
 
