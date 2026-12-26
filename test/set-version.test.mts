@@ -294,11 +294,7 @@ describe('set-version command line', () => {
   });
 
   it('sets 1.0.0 on a project in version 0 when it is asked for, with its change log', () => {
-    git(repo, ['checkout', '-q', 'main']);
-    write(repo, 'package.json', '{ "name": "sample", "version": "0.4.2" }\n');
-    commitAll(repo, 'Version 0');
-    git(repo, ['checkout', '-q', 'change']);
-    git(repo, ['rebase', '-q', 'main']);
+    moveMain('package.json', '{ "name": "sample", "version": "0.4.2" }\n');
 
     assert.equal(
       main(['stable'], env, { repo, now }),
