@@ -226,6 +226,27 @@ export function withRelease(text: string, release: Release): string {
   return `${parts.filter(part => part !== '').join('\n\n')}\n`;
 }
 
+/**
+ * The entries a change log lists for a version, as the list it holds. Throws when it has none,
+ * because every release is written there before its merge.
+ */
+export function releaseNotes(text: string, version: string): string {
+  const lines = text.split('\n');
+  const start = lines.findIndex(line => RELEASE.exec(line)?.[1] === version);
+  const rest = start === -1 ? [] : lines.slice(start + 1);
+  const end = rest.findIndex(line => RELEASE.test(line));
+  const notes = (end === -1 ? rest : rest.slice(0, end)).join('\n').trim();
+  if (notes === '') {
+    throw new Error(`The change log has no entries for ${version}.`);
+  }
+  return notes;
+}
+
+/** Whether a version on npm is a release, X.Y.Z. A reserved name has one like 0.0.0-stage. */
+export function isRelease(text: string): boolean {
+  return versionSchema.safeParse(text).success;
+}
+
 /** The three numbers of a version X.Y.Z. Throws for any other text. */
 export function parseVersion(text: string): Version {
   const parsed = versionSchema.safeParse(text);
@@ -235,14 +256,25 @@ export function parseVersion(text: string): Version {
   return parsed.data;
 }
 
-/** The version that follows `current` for a change of the given scope. */
+/**
+ * The version that follows `current` for a change of the given scope. In version 0, a change
+ * that can break existing code raises the second part, and any other change the third, as npm's
+ * caret ranges read them. No scope leaves version 0: that is a decision of the maintainer.
+ */
 export function nextVersion(current: string, scope: Scope): string {
   const [major, minor, revision] = parseVersion(current);
-  const next: Readonly<Record<Scope, Version>> = {
-    revision: [major, minor, revision + 1],
-    minor: [major, minor + 1, 0],
-    major: [major + 1, 0, 0],
-  };
+  const next: Readonly<Record<Scope, Version>> =
+    major === 0
+      ? {
+          revision: [0, minor, revision + 1],
+          minor: [0, minor, revision + 1],
+          major: [0, minor + 1, 0],
+        }
+      : {
+          revision: [major, minor, revision + 1],
+          minor: [major, minor + 1, 0],
+          major: [major + 1, 0, 0],
+        };
   return next[scope].join('.');
 }
 

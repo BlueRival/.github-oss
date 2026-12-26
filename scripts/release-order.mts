@@ -2,10 +2,11 @@
 // releases are published in the order of their versions and npm's latest tag only moves up.
 // VERSION is the version of this release, TAGS the version tags of the repository, one per
 // line, and PUBLISHED the versions on npm, as `npm view <package> versions --json` prints them.
+// Before the first release there is no order to keep: a version that only reserves the name is no release.
 
 import { z } from 'zod';
 import { parseWith } from './parse.mts';
-import { unpublishedPredecessor } from './release-rules.mts';
+import { isRelease, unpublishedPredecessor } from './release-rules.mts';
 
 const MAX_VERSION_LENGTH = 100;
 const MAX_LIST_LENGTH = 1_000_000;
@@ -34,8 +35,11 @@ try {
     z.array(z.string()),
     JSON.parse(input.PUBLISHED),
     'PUBLISHED is not a list of versions',
-  );
-  const first = unpublishedPredecessor(input.VERSION, tagged, published);
+  ).filter(isRelease);
+  const first =
+    published.length === 0
+      ? undefined
+      : unpublishedPredecessor(input.VERSION, tagged, published);
   if (first !== undefined) {
     throw new Error(
       `${first} is not on npm yet. Releases are published in order: run the release of ` +

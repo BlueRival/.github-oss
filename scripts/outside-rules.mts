@@ -7,6 +7,11 @@
 // failed always ends the turn. One that has not reported holds the merge until all of this is
 // true: every other required check has passed, GRACE_MS have gone by since the last of them,
 // and the status page of its company says that the service is not working as it should.
+//
+// The app behind a check can also miss a commit: SonarQube Cloud reads the pull request right
+// after a push, when GitHub may still show the commit before it. Its check then never reports,
+// although the service works. When such checks are all that is missing, the queue closes and
+// reopens the pull request, which makes the app read it again.
 
 import { z } from 'zod';
 import {
@@ -21,6 +26,12 @@ export const OUTSIDE_CHECKS = 'Outside checks';
 
 // How long an outside check gets after every other check has passed: 15 minutes.
 const GRACE_MS = 900_000;
+
+/** How many times the queue reopens a pull request in one turn. */
+export const MOST_REOPENED = 3;
+
+// From the start of a turn to the first reopen, and from each to the next: 2 minutes.
+const BETWEEN_REOPENS_MS = 120_000;
 
 const MAX_TEXT = 200;
 const MAX_PARTS = 500;
@@ -100,17 +111,29 @@ export interface FinishedCheck extends Check {
   readonly completedAt: string;
 }
 
-/** late: only outside checks are missing, and they had their time. */
+/** A turn of the queue, as far as the outside checks go. */
+export interface OutsideTurn extends Turn {
+  readonly now: number;
+  /** How many times the queue reopened the pull request in this turn. */
+  readonly reopened: number;
+  /** The outside checks of this project. */
+  readonly outside: readonly OutsideCheck[];
+}
+
+/**
+ * late: only outside checks are missing, and they had their time.
+ * reopen: only outside checks are missing, these never reported, and it is time to ask again.
+ */
 export type OutsideReadiness =
   | Readiness
-  | { readonly state: 'late'; readonly late: readonly OutsideCheck[] };
+  | { readonly state: 'late'; readonly late: readonly OutsideCheck[] }
+  | { readonly state: 'reopen'; readonly missing: readonly OutsideCheck[] };
 
 // Whether the outside checks had their time by `now`: it runs from the last of the other
 // checks to finish, and never from before this turn. A time that cannot be read is left out.
 function hadTheirTime(
   finished: readonly string[],
-  since: string,
-  now: number,
+  { since, now }: OutsideTurn,
 ): boolean {
   const times = [since, ...finished]
     .map(each => Date.parse(each))
@@ -118,15 +141,38 @@ function hadTheirTime(
   return now - Math.max(...times) >= GRACE_MS;
 }
 
+// Whether it is time to reopen the pull request once more.
+function reopenDue({ since, now, reopened }: OutsideTurn): boolean {
+  return (
+    reopened < MOST_REOPENED &&
+    now - Date.parse(since) >= BETWEEN_REOPENS_MS * (reopened + 1)
+  );
+}
+
+// What to do when only outside checks are missing.
+function withoutOutside(
+  waiting: readonly OutsideCheck[],
+  checks: readonly FinishedCheck[],
+  turn: OutsideTurn,
+): OutsideReadiness {
+  const names = new Set(turn.outside.map(each => each.check));
+  const finished = checks
+    .filter(each => !names.has(each.name))
+    .map(each => each.completedAt);
+  if (hadTheirTime(finished, turn)) {
+    return { state: 'late', late: waiting };
+  }
+  const reported = new Set(checks.map(each => each.name));
+  return reopenDue(turn) && waiting.every(each => !reported.has(each.check))
+    ? { state: 'reopen', missing: waiting }
+    : { state: 'wait', waiting: waiting.map(each => each.check) };
+}
+
 /** mergeReadiness, with the outside checks in place of OUTSIDE_CHECKS where that is required. */
 export function readinessWithOutside(
   required: readonly string[],
   checks: readonly FinishedCheck[],
-  turn: Turn & {
-    readonly now: number;
-    /** The outside checks of this project. */
-    readonly outside: readonly OutsideCheck[];
-  },
+  turn: OutsideTurn,
 ): OutsideReadiness {
   if (!required.includes(OUTSIDE_CHECKS)) {
     return mergeReadiness(required, checks, turn);
@@ -137,15 +183,13 @@ export function readinessWithOutside(
   if (readiness.state !== 'wait') {
     return readiness;
   }
-  const late = turn.outside.filter(each =>
+  const waiting = turn.outside.filter(each =>
     readiness.waiting.includes(each.check),
   );
-  const finished = checks
-    .filter(each => inside.includes(each.name))
-    .map(each => each.completedAt);
-  return inside.length > 0 &&
-    late.length === readiness.waiting.length &&
-    hadTheirTime(finished, turn.since, turn.now)
-    ? { state: 'late', late }
-    : readiness;
+  const onlyOutside =
+    inside.length > 0 && waiting.length === readiness.waiting.length;
+  const counted = checks.filter(each =>
+    [...inside, ...names].includes(each.name),
+  );
+  return onlyOutside ? withoutOutside(waiting, counted, turn) : readiness;
 }

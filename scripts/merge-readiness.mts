@@ -1,12 +1,14 @@
 // Prints whether the release queue may merge a pull request: "ready", "ready without: " and
 // the outside checks whose service is down (outside-rules.mts), "wait: " and the required checks that have not passed yet, "failed: " and the required checks that failed,
 // or "rerun: " and the ids of the workflow runs to start again, because their required checks
-// failed before this turn. REQUIRED is a JSON list of the names of the checks the branch
+// failed before this turn, or "reopen: " and the outside checks that missed the commit. REQUIRED is a JSON list of the names of the checks the branch
 // requires, CHECKS the JSON list that `gh pr checks --json name,bucket,startedAt,completedAt,link` prints,
-// OUTSIDE a JSON list of the outside checks of the project, SINCE the time this turn began, and RERUN true once the queue ran the old failures again.
+// OUTSIDE a JSON list of the outside checks of the project, SINCE the time this turn began, RERUN true once the queue ran the old failures again,
+// and REOPENED how many times it reopened the pull request in this turn.
 
 import { z } from 'zod';
 import {
+  MOST_REOPENED,
   OUTSIDE,
   type OutsideCheck,
   partsDown,
@@ -28,6 +30,7 @@ const environmentSchema = z.object({
   CHECKS: z.string().max(MAX_INPUT),
   SINCE: z.iso.datetime(),
   RERUN: z.enum(['true', 'false']),
+  REOPENED: z.coerce.number().int().min(0).max(MOST_REOPENED),
   OUTSIDE: z.string().max(MAX_INPUT),
 });
 
@@ -82,6 +85,15 @@ async function withoutLate(late: readonly OutsideCheck[]): Promise<string> {
   return down.every(Boolean) ? `ready without: ${names}` : `wait: ${names}`;
 }
 
+// Reopening helps only when the service works, or when its page says nothing.
+async function askAgain(missing: readonly OutsideCheck[]): Promise<string> {
+  const down = await Promise.all(missing.map(isDown));
+  const missed = missing.filter((_, index) => down[index] === false);
+  return missed.length > 0
+    ? `reopen: ${missed.map(each => each.check).join(', ')}`
+    : `wait: ${missing.map(each => each.check).join(', ')}`;
+}
+
 try {
   const input = parseWith(
     environmentSchema,
@@ -91,9 +103,10 @@ try {
       CHECKS: process.env['CHECKS'],
       SINCE: process.env['SINCE'],
       RERUN: process.env['RERUN'],
+      REOPENED: process.env['REOPENED'],
       OUTSIDE: process.env['OUTSIDE'],
     },
-    'REQUIRED, CHECKS, SINCE, RERUN or OUTSIDE is not valid',
+    'REQUIRED, CHECKS, SINCE, RERUN, REOPENED or OUTSIDE is not valid',
   );
   const required = parseWith(
     requiredSchema,
@@ -114,12 +127,15 @@ try {
     now: Date.now(),
     since: input.SINCE,
     rerun: input.RERUN === 'true',
+    reopened: input.REOPENED,
     outside,
   });
   if (readiness.state === 'ready') {
     console.log('ready');
   } else if (readiness.state === 'late') {
     console.log(await withoutLate(readiness.late));
+  } else if (readiness.state === 'reopen') {
+    console.log(await askAgain(readiness.missing));
   } else if (readiness.state === 'wait') {
     console.log(`wait: ${readiness.waiting.join(', ')}`);
   } else if (readiness.state === 'rerun') {

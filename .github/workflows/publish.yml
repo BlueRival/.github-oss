@@ -38,10 +38,12 @@ jobs:
       files: ${{ steps.read.outputs.files }}
       publish: ${{ steps.read.outputs.publish }}
       tell: ${{ steps.read.outputs.tell }}
+      minutes: ${{ steps.read.outputs.release_minutes }}
       package: ${{ steps.order.outputs.package }}
       head: ${{ steps.merge.outputs.head }}
       npm_tag: ${{ steps.order.outputs.npm_tag }}
       latest: ${{ steps.newest.outputs.latest }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,6 +128,22 @@ jobs:
           newest="$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
           if [ "$newest" = "$TAG" ]; then latest=true; else latest=false; fi
           echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
+      # Read here, before anything is published, so a version without entries stops the release.
+      # The end mark is random, because the entries are text that anyone can write.
+      - name: The change log entries of the version
+        id: notes
+        if: contains(fromJSON(steps.read.outputs.publish), 'github-release')
+        env:
+          TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: |
+          VERSION="${TAG#v}" node "$TOOLS/release-notes.mts" > "$RUNNER_TEMP/notes"
+          mark="$(openssl rand -hex 16)"
+          {
+            echo "notes<<$mark"
+            cat "$RUNNER_TEMP/notes"
+            echo "$mark"
+          } | tee -a "$GITHUB_OUTPUT"
 
   # The merge required every check on the pull request's last commit. Only what those checks
   # tested is released: the tag must have the same code, and build the same files, byte for byte.
@@ -229,7 +247,8 @@ jobs:
           name: package
           path: ${{ runner.temp }}/package
       # Signs a statement of which workflow built the files from which commit (SLSA build
-      # provenance). Anyone can check it with: gh attestation verify <file> --repo <repository>
+      # provenance). The signer is this repository, so anyone checks a file with:
+      #   gh attestation verify <file> --repo <repository> --signer-repo BlueRival/.github-oss
       - name: Build provenance
         id: provenance
         if: needs.source.outputs.build != ''
@@ -271,6 +290,8 @@ jobs:
     permissions:
       id-token: write # proves to npm which workflow is publishing
     steps:
+      - uses: $/.github/actions/tools
+        id: tools
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -280,19 +301,42 @@ jobs:
         with:
           name: signed
           path: ${{ runner.temp }}/package
-      - name: Publish that package
+      # npm takes minutes before it shows a new version.
+      - name: Publish, and wait until npm shows it
         env:
           NPM_TAG: ${{ needs.source.outputs.npm_tag }}
-        run: npm publish --ignore-scripts --tag "$NPM_TAG" "$RUNNER_TEMP"/package/*.tgz
-      # npm takes minutes before it shows a new version, and the next release needs this one.
-      - name: npm shows the version
-        timeout-minutes: 15
-        env:
           PACKAGE: ${{ needs.source.outputs.package }}
           TAG: ${{ inputs.tag }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: '"$TOOLS/publish-npm.sh" "$RUNNER_TEMP/package" "$PACKAGE" "${TAG#v}" "$NPM_TAG"'
+
+  # From the merge commit to the time npm gives for the version. The version is out, so a time
+  # over the limit, or one that cannot be read, never fails the release.
+  time:
+    name: Release time
+    needs: [source, npm]
+    if: needs.source.outputs.minutes != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read # the time of the merge commit
+    steps:
+      - uses: $/.github/actions/tools
+        id: tools
+      - name: Measure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          PACKAGE: ${{ needs.source.outputs.package }}
+          MINUTES: ${{ needs.source.outputs.minutes }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
-          until npm view "$PACKAGE@${TAG#v}" version --prefer-online > /dev/null 2>&1; do sleep 15; done
-          echo "npm shows $PACKAGE@${TAG#v}."
+          MERGED="$(gh api "repos/$REPO/commits/$TAG" --jq .commit.committer.date)"
+          PUBLISHED="$(npm view "$PACKAGE" time --json --prefer-online | jq -er --arg v "${TAG#v}" '.[$v]')"
+          export MERGED PUBLISHED
+          node "$TOOLS/release-time.mts"
 
   github:
     name: GitHub release
@@ -317,11 +361,12 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
           LATEST: ${{ needs.source.outputs.latest }}
+          NOTES: ${{ needs.source.outputs.notes }}
         run: |
           cd "$RUNNER_TEMP"
           files=(package/*)
           [ "${files[0]}" != package/none ] || files=()
-          gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes --latest="$LATEST" "${files[@]}"
+          gh release create "$TAG" --repo "$REPO" --verify-tag --notes "$NOTES" --latest="$LATEST" "${files[@]}"
 
   tell:
     name: Tell ${{ matrix.repository }}

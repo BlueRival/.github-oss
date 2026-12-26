@@ -8,6 +8,7 @@ import {
   readChangeLog,
   readChangeScope,
   unpublishedPredecessor,
+  releaseNotes,
   withRelease,
 } from '../scripts/release-rules.mts';
 
@@ -100,6 +101,14 @@ describe('nextVersion', () => {
     assert.equal(nextVersion('3.1.4', 'minor'), '3.2.0');
     assert.equal(nextVersion('3.1.4', 'major'), '4.0.0');
     assert.equal(nextVersion('0.9.9', 'revision'), '0.9.10');
+  });
+
+  // npm reads ^0.2.40 as 0.2.x, so only the second number may stand for a breaking change.
+  it('stays below 1.0.0 in version 0, where a breaking change raises the second part', () => {
+    assert.equal(nextVersion('0.2.40', 'major'), '0.3.0');
+    assert.equal(nextVersion('0.2.40', 'minor'), '0.2.41');
+    assert.equal(nextVersion('0.2.40', 'revision'), '0.2.41');
+    assert.equal(nextVersion('0.0.0', 'major'), '0.1.0');
   });
 
   it.each([
@@ -316,6 +325,41 @@ describe('withRelease', () => {
     assert.equal(
       withRelease('## 1.3.0 - 2026-01-01\n\n- Old text.\n', release),
       `${section}\n`,
+    );
+  });
+});
+
+describe('releaseNotes', () => {
+  const log = [
+    '# Change log',
+    '',
+    '## 2.0.10 - 2026-12-23',
+    '',
+    '- Internal: c.',
+    '',
+    '## 2.0.1 - 2026-12-22',
+    '',
+    '- a.',
+    '- b, with ## in it.',
+    '',
+  ].join('\n');
+
+  it('gives the entries of the version, and of no other', () => {
+    assert.equal(releaseNotes(log, '2.0.10'), '- Internal: c.');
+    assert.equal(releaseNotes(log, '2.0.1'), '- a.\n- b, with ## in it.');
+  });
+
+  it.each([
+    ['is not in the change log', '2.0.2'],
+    ['is empty', ''],
+  ])('throws when the version %s', (_, version) => {
+    assert.throws(() => releaseNotes(log, version), /has no entries for/u);
+  });
+
+  it('throws when the version has no entries', () => {
+    assert.throws(
+      () => releaseNotes('## 1.0.0 - 2026-12-22\n', '1.0.0'),
+      /no entries for 1\.0\.0/u,
     );
   });
 });

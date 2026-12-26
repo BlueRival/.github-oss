@@ -119,3 +119,44 @@ describe('admittedBy', () => {
     },
   );
 });
+
+describe('admittedBy, for an update that the project approved in advance', () => {
+  const LABEL = { login: BOT, role: '', commit: HEAD, by: 'label' as const };
+  const LABELED = [LABEL];
+  const UPDATE = {
+    author: BOT,
+    branch: 'update-data',
+    pusher: BOT,
+    pushed: HEAD,
+    approvedUpdates: ['update-data'],
+  };
+  const ASKED = { head: HEAD, bot: BOT, fork: false, update: UPDATE };
+
+  it('admits what the bot opened, pushed and labeled on a branch the project names', () => {
+    assert.equal(admittedBy(LABELED, ASKED), BOT);
+  });
+
+  it.each([
+    ['the project names no branch', { approvedUpdates: [] }],
+    ['the project names another branch', { approvedUpdates: ['update-docs'] }],
+    ['someone else opened it', { author: 'wes' }],
+    ['someone else pushed last', { pusher: 'wes' }],
+    ['the bot pushed an older commit', { pushed: OLDER }],
+  ])('refuses it when %s', (_, change) => {
+    assert.equal(
+      admittedBy(LABELED, { ...ASKED, update: { ...UPDATE, ...change } }),
+      undefined,
+    );
+  });
+
+  it('refuses it from a fork, on a label of an older commit, and without a label of the bot', () => {
+    assert.equal(admittedBy(LABELED, { ...ASKED, fork: true }), undefined);
+    assert.equal(admittedBy([{ ...LABEL, commit: OLDER }], ASKED), undefined);
+    assert.equal(
+      admittedBy([{ ...LABEL, login: 'wes', role: 'write' }], ASKED),
+      undefined,
+    );
+    assert.equal(admittedBy([{ ...LABEL, by: 'review' }], ASKED), undefined);
+    assert.equal(admittedBy([], ASKED), undefined);
+  });
+});

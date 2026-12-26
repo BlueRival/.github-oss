@@ -20,6 +20,7 @@ describe('parseSettings', () => {
       outside: [],
       nightly: [],
       tell: [],
+      approvedUpdates: [],
     });
   });
 
@@ -51,6 +52,11 @@ describe('parseSettings', () => {
       'a real run without a build',
       { ...SMALLEST, real: [{ name: 'Real run', run: 'x', on: [{}] }] },
       'real: needs "build"',
+    ],
+    [
+      'a release time limit without npm',
+      { ...SMALLEST, releaseTimeMinutes: 6 },
+      'releaseTimeMinutes: needs npm',
     ],
     [
       'a repository with a path',
