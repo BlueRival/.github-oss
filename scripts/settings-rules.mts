@@ -41,6 +41,20 @@ const placesSchema = z.array(placeSchema).min(1).max(MAX_LIST);
 const FOLDER =
   /^(?:[\w-][\w.-]*\/)(?:(?:[\w-][\w.-]*|\*)\/)*(?:[\w-][\w.-]*\/)$/u;
 
+const repositorySchema = textSchema.regex(/^[\w.-]+$/u);
+
+// GitHub takes the name of a message (event_type) of at most 100 characters.
+const toldSchema = z.union([
+  repositorySchema.transform(repository => ({
+    repository,
+    message: 'deploy',
+  })),
+  z.strictObject({
+    repository: repositorySchema,
+    message: z.string().regex(/^[\w.-]{1,100}$/u),
+  }),
+]);
+
 const settingsSchema = z.strictObject({
   /** The file that holds the version. */
   version: z.enum(['package.json', 'VERSION']),
@@ -70,6 +84,13 @@ const settingsSchema = z.strictObject({
     .array(z.enum(['npm', 'github-release']))
     .max(MAX_LIST)
     .default([]),
+  /**
+   * The release holds SHA256SUMS of its files, and its OpenPGP signature. This is the fingerprint
+   * of the primary key. The key is the secret SIGNING_OPENPGP_SUBKEY of the environment "publish".
+   */
+  checksums: z
+    .strictObject({ openpgp: textSchema.regex(/^[0-9A-F]{40}$/u) })
+    .exactOptional(),
   /** The languages CodeQL reads. The workflow files are always read. */
   codeql: z
     .array(z.enum(['javascript-typescript', 'go', 'python']))
@@ -105,11 +126,8 @@ const settingsSchema = z.strictObject({
     .array(textSchema.regex(/^[\w.-]+$/u))
     .max(MAX_LIST)
     .default([]),
-  /** Repositories of the same organization that get a "deploy" signal after a release. */
-  tell: z
-    .array(textSchema.regex(/^[\w.-]+$/u))
-    .max(MAX_LIST)
-    .default([]),
+  /** Repositories of the same organization that get a message after a release. */
+  tell: z.array(toldSchema).max(MAX_LIST).default([]),
 });
 
 export type Settings = z.output<typeof settingsSchema>;
@@ -141,6 +159,15 @@ export function parseSettings(input: Unchecked): Settings {
   if (settings.build === undefined && settings.publish.includes('npm')) {
     throw new Error(
       '.github/pipeline.json is not valid:\n  publish: npm needs "build", which makes the package',
+    );
+  }
+  if (
+    settings.checksums !== undefined &&
+    (settings.build === undefined ||
+      !settings.publish.includes('github-release'))
+  ) {
+    throw new Error(
+      '.github/pipeline.json is not valid:\n  checksums: needs "build", which makes the files, and github-release in "publish", which holds them',
     );
   }
   if (

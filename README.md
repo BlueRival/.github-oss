@@ -33,6 +33,26 @@ A project that commits the output of another program, such as a built Storybook,
 - The list of the target branch counts. An entry works only after its pull request has merged, so a pull request cannot hide its own code.
 - The job Settings of the scan prints what is left out and why. Every other check stays the same. Go is always scanned whole.
 
+## Sign the checksums of a release
+
+Every release is signed with Sigstore. A project whose users check files with OpenPGP can have that too: `SHA256SUMS`, the checksums of the built files, and its signature `SHA256SUMS.asc`, on the GitHub release.
+
+1. In `.github/pipeline.json`, name the fingerprint of the primary key: `"checksums": { "openpgp": "<40 characters>" }`. The project needs `build`, and `github-release` in `publish`.
+2. Make the environment `publish` on the repository, and let only tags that start with `v` use it. Add the signing key to it as the secret `SIGNING_OPENPGP_SUBKEY`: armored, without a passphrase, and best a subkey that can only sign.
+3. In `release.yml`, add this line under `secrets:`: `SIGNING_OPENPGP_SUBKEY: ${{ secrets.SIGNING_OPENPGP_SUBKEY }}`.
+
+One job holds the key, and it runs no code and no command of the project. A missing key, or another key than the settings name, stops the release before anything is published.
+
+## Tell other repositories about a release
+
+`tell` in `.github/pipeline.json` names repositories of the same organization that get a message (`repository_dispatch`) after a release. A name alone sends `deploy`. To send another message, give both:
+
+```json
+"tell": ["website", { "repository": "packages", "message": "program-released" }]
+```
+
+The message holds `program`, the name of the repository that was released, and `tag`.
+
 ## Who may approve
 
 - **An owner or admin** approves anything: their own work, internal work, and work from the public.
