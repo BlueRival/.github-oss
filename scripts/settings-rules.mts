@@ -17,13 +17,12 @@ const RUNNERS = {
   linux: { runner: 'ubuntu-latest', label: '' },
   'linux-arm64': { runner: 'ubuntu-24.04-arm', label: 'Linux arm64' },
   'macos-arm64': { runner: 'macos-latest', label: 'macOS arm64' },
-  'macos-x64': { runner: 'macos-15-intel', label: 'macOS Intel' },
 } as const;
 
 const FREEBSD = /^freebsd-(?<release>\d{2}\.\d)$/u;
 
 const systemSchema = z.union([
-  z.enum(['linux', 'linux-arm64', 'macos-arm64', 'macos-x64']),
+  z.enum(['linux', 'linux-arm64', 'macos-arm64']),
   z.templateLiteral(['freebsd-', z.string().regex(/^\d{2}\.\d$/u)]),
 ]);
 
