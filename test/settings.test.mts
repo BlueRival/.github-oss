@@ -49,6 +49,7 @@ describe('settings.mts', () => {
       'release_minutes=',
       'nightly=[]',
       'tell=[]',
+      'openpgp=',
       'approved_updates=[]',
     ]);
   });

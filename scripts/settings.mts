@@ -31,6 +31,7 @@ try {
     release_minutes: settings.releaseTimeMinutes ?? '',
     nightly: settings.nightly,
     tell: settings.tell,
+    openpgp: settings.checksums?.openpgp ?? '',
     approved_updates: settings.approvedUpdates,
   };
   // Everything is checked before the first line is printed.

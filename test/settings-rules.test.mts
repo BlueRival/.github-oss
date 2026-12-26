@@ -69,6 +69,61 @@ describe('parseSettings', () => {
   });
 });
 
+describe('parseSettings, on what a release signs and sends', () => {
+  const FINGERPRINT = '0123456789ABCDEF0123456789ABCDEF01234567';
+  const RELEASED = {
+    ...SMALLEST,
+    build: { run: 'make archives', files: 'dist/*.tar.gz' },
+    publish: ['github-release'],
+  };
+
+  it('reads the key that signs the checksums', () => {
+    expect(
+      parseSettings({ ...RELEASED, checksums: { openpgp: FINGERPRINT } })
+        .checksums,
+    ).toEqual({ openpgp: FINGERPRINT });
+  });
+
+  it.each([
+    ['a short key id', { ...RELEASED, checksums: { openpgp: 'ABCDEF01' } }],
+    ['no key', { ...RELEASED, checksums: {} }],
+    [
+      'checksums without files',
+      { ...SMALLEST, checksums: { openpgp: FINGERPRINT } },
+    ],
+    [
+      'checksums without a GitHub release to put them on',
+      { ...RELEASED, publish: [], checksums: { openpgp: FINGERPRINT } },
+    ],
+  ])('refuses %s', (_, settings) => {
+    expect(() => parseSettings(settings)).toThrow('checksums');
+  });
+
+  it('sends "deploy", or the message that the settings name', () => {
+    expect(
+      parseSettings({
+        ...SMALLEST,
+        tell: [
+          'website',
+          { repository: 'packages', message: 'program-released' },
+        ],
+      }).tell,
+    ).toEqual([
+      { repository: 'website', message: 'deploy' },
+      { repository: 'packages', message: 'program-released' },
+    ]);
+  });
+
+  it.each(['', 'two words', 'a'.repeat(101)])(
+    'refuses the message "%s"',
+    message => {
+      expect(() =>
+        parseSettings({ ...SMALLEST, tell: [{ repository: 'site', message }] }),
+      ).toThrow('tell.0');
+    },
+  );
+});
+
 describe('parseSettings, on folders that CodeQL leaves out', () => {
   const REASON = 'Built by another program.';
   const parse = (folder: string, reason = REASON) =>
