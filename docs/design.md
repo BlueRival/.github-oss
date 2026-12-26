@@ -42,8 +42,8 @@ Each stage is a workflow of its own that `oss.yml` calls. GitHub counts a skippe
 A project names what it needs. A handler inside the stage knows how. The project does not know or care which handler is unusual.
 
 - **System**: Linux on x64 and arm64, macOS on arm64, and FreeBSD in a virtual machine (`vmactions/freebsd-vm`). Others are added when a project needs them.
-- **Publish**: npm and GitHub release files. Not built yet: container registry, OS package site, Homebrew.
-- **Version file**: `package.json` or `VERSION`.
+- **Publish**: npm and GitHub release files, which a project can have signed with OpenPGP too. Not built yet: container registry, OS package site (designed below), Homebrew.
+- **Version file**: `package.json` or `VERSION`. Not built yet: a number, which is in no file (designed below).
 
 A handler may have one user. A whole stage may not: a stage that only one repository needs does not belong here.
 
@@ -74,6 +74,41 @@ This workflow does the work. GitHub's rule sets enforce it: only the queue sets 
 A repository publishes one package, with one exception: a project whose package is `@<project>/server` may also publish `<project>`, which only points to it. The version of `package.json` at the root is the version of both. The project's build makes the second file from it, with the same version and that version as its dependency, so nothing else holds a version. The release publishes the package at the root first, and the other one once npm shows it.
 
 A connector is its own package in its own repository, and names its core package in its settings. It has the same major and minor version as its core. Its revision is its own. Not built yet: a new minor version of the core opens a pull request in each connector's repository.
+
+## A repository of OS packages (not built yet)
+
+Some projects have no program of their own. They make deb, rpm, apk and FreeBSD packages from the releases of other repositories, and serve them from signed package repositories. SpliceFS/packages is the first.
+
+### Number versions
+
+`"version": "number"` in the settings. The version is a whole number, and it is in no file.
+
+- The queue works as in every project, without a version commit: it puts the branch on its target, waits for the checks and merges.
+- The Tag stage puts the next number on the merge commit: the highest number tag plus one, and 1 when there is none. The tag has no `v`.
+- A new release of a program gets a number too, although nothing was merged. The program's repository sends its message (`tell`), the caller starts on it, and the Tag stage puts the next number on the tip of `main`. The settings name the messages that do this. The number is the only thing the message starts: what it holds is not trusted and not read.
+- There are no older major versions, so there is no `main_v<major>`.
+
+### Who does what
+
+Every signature is made over a file that exists already: the index of a repository, a package, or a script. So the work divides without a key for the project.
+
+| Step              | Whose code      | Keys                         | What it does                                                                                                                    |
+| ----------------- | --------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Fetch             | This repository | Upload key                   | Reads what is published now, because older versions stay in a repository.                                                       |
+| Build             | The project     | None                         | Makes the packages, unsigned, from the releases of the programs. It checks the signature of each release first.                 |
+| Test repositories | This repository | A test key, made for the run | Makes the repositories and signs them, with the code that signs the real ones.                                                  |
+| Test              | The project     | None                         | Installs, upgrades and removes the packages on each system, from the test repositories.                                         |
+| Sign              | This repository | Signing keys                 | Makes the same repositories again from the same packages, with the real keys. Compares the packages with the tested ones first. |
+| Upload            | This repository | Upload key                   | Sends the packages first and the indexes last, so a reader never sees an index that names a missing file.                       |
+
+- The signing keys and the upload key are never in the same job. All of them are secrets of the project's environment `publish`.
+- One release at a time. The upload key opens one session at a time, so Fetch and Upload never run together.
+- A program whose newest release is published already is left out, and the run says so.
+- FreeBSD's `pkg repo` runs only on FreeBSD, so that part of Sign runs in a virtual machine, with this repository's script.
+
+### Why not the project's own commands with the key
+
+Security rule 1 allows signing with a project's command on merged code. It is not used here. SpliceFS/packages runs over a hundred scripts, and any of them could read a key that is on the machine. The four kinds of repositories are the same for every project, so they belong in a handler here.
 
 ## Security rules
 
