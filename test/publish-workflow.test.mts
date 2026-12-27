@@ -29,6 +29,15 @@ describe('publish.yml', () => {
     },
   );
 
+  // npm took 56 minutes to show a version on 2026-12-27. The job was cancelled at 30, and every
+  // release after it stopped. While the job waits, the next release waits in line.
+  it('waits up to 2 hours for npm to show a version', () => {
+    const limit = /^ {4}timeout-minutes: (?<minutes>\d+)$/mu.exec(
+      JOBS.get('npm') ?? '',
+    );
+    expect(Number(limit?.groups?.['minutes'])).toBeGreaterThanOrEqual(120);
+  });
+
   const holdersOf = (secret: string): readonly string[] =>
     [...JOBS]
       .filter(([, text]) => text.includes(`secrets.${secret}`))

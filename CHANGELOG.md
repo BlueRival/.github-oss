@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.9 - 2026-12-27
+
+- Fixed: a slow npm cancelled a release after 30 minutes and stopped every release after it. A release now waits up to 2 hours, and the next ones wait in line.
+
 ## 0.0.8 - 2026-12-26
 
 - Fixed: the release queue merges the first pull request of a new repository, with the rule sets on.

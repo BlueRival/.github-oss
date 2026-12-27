@@ -373,7 +373,8 @@ jobs:
       !cancelled() && needs.ready.result == 'success' &&
       contains(fromJSON(needs.source.outputs.publish), 'npm')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # npm can take an hour to show a version. The next release waits in line until this one ends.
+    timeout-minutes: 120
     permissions:
       id-token: write # proves to npm which workflow is publishing
     steps:
@@ -388,7 +389,7 @@ jobs:
         with:
           name: signed
           path: ${{ runner.temp }}/package
-      # npm takes minutes before it shows a new version.
+      # npm takes minutes before it shows a new version, and sometimes an hour.
       - name: Publish, and wait until npm shows it
         env:
           NPM_TAG: ${{ needs.source.outputs.npm_tag }}
