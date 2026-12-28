@@ -16,6 +16,11 @@ const EMPTY = 'unexpected end of JSON input';
 // without an answer.
 interface Github {
   readonly bucket?: string;
+  /** The approvals that let the pull request 5 of a fork in, which the pull request 7 carries. */
+  readonly approvals?: string;
+  /** What happened last to the label, and the reviews that approve. */
+  readonly label?: string;
+  readonly reviews?: string;
   readonly fail?: Readonly<Record<string, number>>;
 }
 
@@ -25,6 +30,8 @@ case "$1 $2" in
   "pr view") kind=view answer="OPEN tip" ;;
   "pr checks") kind=checks answer="$(cat checks.json)" ;;
   *) case "$*" in
+    *issues/5/events*) kind=label answer="$(cat label)" ;;
+    *pulls/5/reviews*) kind=reviews answer="$(cat reviews)" ;;
     *rules/branches*) kind=rules answer='["Test"]' ;;
     *actions/runs*) kind=runs answer='[]' ;;
     *statuses/tip*) kind=status answer='{}' ;;
@@ -48,7 +55,15 @@ describe('wait-for-checks.sh', () => {
     rmSync(folder, { recursive: true });
   });
 
-  function wait({ bucket = 'pass', fail = {} }: Github) {
+  function wait({
+    bucket = 'pass',
+    approvals = 'label ada',
+    label = 'labeled ada',
+    reviews = '',
+    fail = {},
+  }: Github) {
+    writeFileSync(join(folder, 'label'), label);
+    writeFileSync(join(folder, 'reviews'), reviews);
     writeFileSync(join(folder, 'gh'), GH, { mode: 0o755 });
     writeFileSync(join(folder, 'output'), '');
     writeFileSync(
@@ -81,6 +96,9 @@ describe('wait-for-checks.sh', () => {
         SINCE: '2026-12-28T09:59:00Z',
         OUTSIDE: '[]',
         BOT_TOKEN: 'none',
+        APPROVED_PULL_REQUEST: '5',
+        APPROVED_HEAD: 'old',
+        APPROVALS: approvals,
       },
     });
     return {
@@ -93,12 +111,45 @@ describe('wait-for-checks.sh', () => {
   const READY = { status: 0, stdout: '', output: 'ready=true\nmissing=\n' };
 
   // An empty answer took a pull request out of the queue on 2026-12-27.
-  it.each(['view', 'rules', 'runs', 'checks', 'status'])(
+  it.each(['view', 'label', 'rules', 'runs', 'checks', 'status'])(
     'goes on when the first answer to "%s" is empty',
     kind => {
       expect(wait({ fail: { [kind]: 1 } })).toStrictEqual(READY);
     },
   );
+
+  const WITHDRAWN = {
+    status: 0,
+    stdout: '::notice::Not merged: the approval was withdrawn.\n',
+    output: 'withdrawn=true\n',
+  };
+
+  it.each([
+    ['the label was taken off', { label: 'unlabeled ada' }],
+    ['somebody else added the label again', { label: 'labeled wes' }],
+    ['the review was dismissed', { approvals: 'review max' }],
+    [
+      'the review is of another commit',
+      { approvals: 'review max', reviews: 'max older' },
+    ],
+  ])('leaves the queue when %s', (_, github) => {
+    expect(wait(github)).toStrictEqual(WITHDRAWN);
+  });
+
+  it.each([
+    ['a review alone', { approvals: 'review max', reviews: 'max old' }],
+    [
+      'the review when the label is off',
+      {
+        approvals: 'label ada\nreview max',
+        label: 'unlabeled ada',
+        reviews: 'max old',
+      },
+    ],
+    ['a start by hand', { approvals: 'hand ada', label: '' }],
+  ])('stays in the queue for %s', (_, github) => {
+    expect(wait(github)).toStrictEqual(READY);
+  });
 
   it('fails when GitHub gives no answer 5 times', () => {
     expect(wait({ fail: { view: 5 } })).toMatchObject({

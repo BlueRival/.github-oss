@@ -88,21 +88,21 @@ const isApprovedUpdate = ({ head, bot, fork, update }: Asked): boolean =>
   update.approvedUpdates.includes(update.branch);
 
 /**
- * Who lets the pull request in: the owner or release manager who approved the head commit, or the
- * bot for an approved update. Undefined when nobody does.
+ * The approvals that let the pull request in: those of the head commit by an owner or a release
+ * manager, or by the bot for an approved update. None means that it stays out.
  */
-export function admittedBy(
+export function approvalsThatCount(
   approvals: readonly Approval[],
   asked: Asked,
-): string | undefined {
+): readonly Approval[] {
   const { head, bot, fork, releaseManagers } = asked;
   const roles = releaseManagers ? ['admin', 'maintain'] : ['admin'];
   const byBot = isApprovedUpdate(asked);
-  return approvals.find(
+  return approvals.filter(
     approval =>
       approval.commit === head &&
       (approval.login === bot
         ? byBot && approval.by === 'label'
         : roles.includes(approval.role) && !(fork && approval.by === 'label')),
-  )?.login;
+  );
 }

@@ -1,5 +1,5 @@
-// Prints the owner or release manager whose approval lets a pull request into the release queue,
-// or nothing when no approval counts (admission-rules.mts). HEAD is the head commit of the pull
+// Prints the approvals that let a pull request into the release queue, one on each line, as how it
+// was given and by whom, such as "label ada", or nothing when none counts (admission-rules.mts). HEAD is the head commit of the pull
 // request now, BOT_NAME the login of the release bot, FORK whether the pull request comes from a
 // fork, BRANCH the branch the queue works on, AUTHOR_ROLE the role of who opened a pull request
 // from a fork, STABLE whether it is to be released as 1.0.0, and APPROVALS a JSON list of
@@ -9,7 +9,7 @@
 // of branches from the settings.
 
 import { z } from 'zod';
-import { admittedBy, forReleaseManagers } from './admission-rules.mts';
+import { approvalsThatCount, forReleaseManagers } from './admission-rules.mts';
 import { parseWith } from './parse.mts';
 
 const MAX_TEXT = 200;
@@ -71,7 +71,7 @@ try {
     'APPROVED_UPDATES is not a list of branches',
   );
   const fork = input.FORK === 'true';
-  const by = admittedBy(approvals, {
+  const counted = approvalsThatCount(approvals, {
     head: input.HEAD,
     bot: input.BOT_NAME,
     fork,
@@ -89,8 +89,8 @@ try {
       approvedUpdates,
     },
   });
-  if (by !== undefined) {
-    console.log(by);
+  for (const { by, login } of counted) {
+    console.log(`${by} ${login}`);
   }
 } catch (caught) {
   if (!(caught instanceof Error)) {

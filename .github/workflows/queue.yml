@@ -104,6 +104,7 @@ jobs:
           fi
           {
             echo "open=$open"
+            echo "number=$PULL_REQUEST"
             echo "fork=$fork"
             echo "head=$head"
             echo "base=$(jq -r .baseRefName "$RUNNER_TEMP/pull-request.json")"
@@ -129,13 +130,19 @@ jobs:
           TOOLS: ${{ steps.tools.outputs.scripts }}
           STABLE: ${{ github.event.inputs.stable == 'true' }}
         run: |
-          by="$(PULL_REQUEST_FILE="$RUNNER_TEMP/pull-request.json" bash "$TOOLS/approved-by.sh")"
-          if [ -z "$by" ]; then
+          approvals="$(PULL_REQUEST_FILE="$RUNNER_TEMP/pull-request.json" bash "$TOOLS/approved-by.sh")"
+          if [ -z "$approvals" ]; then
             echo "Not in the queue: nobody who may approve it approved $HEAD, the head commit now."
             exit 0
           fi
+          read -r _ by <<< "$approvals"
           echo "Approved by $by."
-          echo "by=$by" >> "$GITHUB_OUTPUT"
+          {
+            echo "by=$by"
+            echo "approvals<<END"
+            echo "$approvals"
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
       # The pull request goes into its own folder, where only git reads it.
       # A commit of a fork is fetched by the pull request's own ref in this repository.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -261,6 +268,9 @@ jobs:
           BOT_TOKEN: ${{ steps.bot.outputs.token }}
           PULL_REQUEST: ${{ steps.version.outputs.number }}
           AUTHOR: ${{ steps.pr.outputs.author }}
+          APPROVED_PULL_REQUEST: ${{ steps.pr.outputs.number }}
+          APPROVED_HEAD: ${{ steps.pr.outputs.old }}
+          APPROVALS: ${{ steps.approved.outputs.approvals }}
           TIP: ${{ steps.version.outputs.tip }}
           OLD: ${{ steps.pr.outputs.old }}
           BASE_BRANCH: ${{ steps.pr.outputs.base }}
@@ -310,39 +320,19 @@ jobs:
           gh api "repos/$REPO/git/refs" -f "ref=refs/heads/$branch" \
             -f "sha=$(git rev-parse "$last^{commit}")" --silent
           echo "Made $branch from $last."
-      # GitHub may still refuse the merge for a short while after the last check passed, so a
-      # refusal is tried again, up to 15 times.
+      # The approval may be withdrawn until the moment of the merge.
       - name: Merge
         id: merge
         if: steps.wait.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ steps.merger.outputs.token }}
           PULL_REQUEST: ${{ steps.version.outputs.number }}
+          APPROVED_PULL_REQUEST: ${{ steps.pr.outputs.number }}
+          APPROVED_HEAD: ${{ steps.pr.outputs.old }}
+          APPROVALS: ${{ steps.approved.outputs.approvals }}
           TIP: ${{ steps.version.outputs.tip }}
           TOOLS: ${{ steps.tools.outputs.scripts }}
-        run: |
-          source "$TOOLS/github.sh"
-          for attempt in $(seq 15); do
-            if gh pr merge "$PULL_REQUEST" --repo "$REPO" --merge --admin --match-head-commit "$TIP"; then
-              echo "merged=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            state="$(ask gh pr view "$PULL_REQUEST" --repo "$REPO" --json state,headRefOid --jq '.state + " " + .headRefOid')"
-            case "$state" in
-              "MERGED "*)
-                echo "merged=true" >> "$GITHUB_OUTPUT"
-                exit 0
-                ;;
-              "OPEN $TIP") echo "Refused on attempt $attempt; trying again." ;;
-              *)
-                echo "Closed, or the branch moved: it needs a new approval."
-                exit 0
-                ;;
-            esac
-            sleep 20
-          done
-          echo "::error::GitHub refused the merge 15 times."
-          exit 1
+        run: bash "$TOOLS/merge.sh"
       # A merge without an outside check is never silent: the pull request says so, and an issue
       # stays open until somebody has read the late result. One issue collects a whole outage.
       - name: Report the outside check that is missing
@@ -388,9 +378,12 @@ jobs:
               -f description="Left the release queue without a merge. It needs a new approval." || failed=1
           done
           exit "$failed"
-      # A label lets one head commit in, once. The next turn needs the label added again.
+      # A label lets one head commit in, once. The next turn needs the label added again. When the
+      # approval was withdrawn, the label is off, and one that is on again asks for the next turn.
       - name: Take the label off
-        if: always() && github.event.workflow_run.event == 'pull_request' && env.PULL_REQUEST != ''
+        if: >-
+          always() && github.event.workflow_run.event == 'pull_request' && env.PULL_REQUEST != ''
+          && steps.wait.outputs.withdrawn != 'true' && steps.merge.outputs.withdrawn != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TOOLS: ${{ steps.tools.outputs.scripts }}

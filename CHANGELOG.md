@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.11 - 2026-12-28
+
+- Taking the label `release` off, or dismissing the approving review, keeps a waiting pull request from being merged.
+
 ## 0.0.10 - 2026-12-28
 
 - One empty answer of GitHub's API no longer takes a pull request out of the release queue.

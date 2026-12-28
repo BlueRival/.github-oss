@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Prints the owner or release manager whose approval lets a pull request into the queue, or
-# nothing when nobody who may approve it approved its head commit. Every approval there is goes
-# in, each with the commit it was given on. Which one counts is decided by admission-rules.mts.
+# Prints the approvals that let a pull request into the queue, one on each line, such as
+# "label ada" or "review ada", or nothing when nobody who may approve it approved its head commit.
+# Every approval there is goes in, each with the commit it was given on. Which one counts is decided by admission-rules.mts.
 #
 # REPO, PULL_REQUEST, HEAD, FORK, BRANCH and BASE_BRANCH say which pull request, and
 # PULL_REQUEST_FILE holds it as `gh pr view` prints it. EVENT, ACTOR, RANG_BY and APPROVED_ON say
@@ -11,6 +11,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/github.sh
 source "$here/github.sh"
+# shellcheck source=scripts/approvals.sh
+source "$here/approvals.sh"
 
 # GitHub counts the role maintain as write in "permission", and names it in "role_name". An
 # account that GitHub does not find has no role. No answer at all ends the script: it says
@@ -41,18 +43,17 @@ case "$EVENT" in
   workflow_run)
     on="$(jq -r 'any(.labels[]; .name == "release")' "$PULL_REQUEST_FILE")"
     if [ "$RANG_BY" = pull_request ] && [ "$on" = true ]; then
-      labelers="$(ask gh api "repos/$REPO/issues/$PULL_REQUEST/events" --paginate \
-        --jq '.[] | select(.event == "labeled" and .label.name == "release") | .actor.login')"
-      labeler="$(tail -n 1 <<< "$labelers")"
-      if [ -n "$labeler" ]; then add "$labeler" "$APPROVED_ON" label; fi
+      last="$(last_label "$PULL_REQUEST")"
+      case "$last" in
+        "labeled "*) add "${last#labeled }" "$APPROVED_ON" label ;;
+      esac
     fi
     ;;
 esac
 # Only the admin who asks for 1.0.0 approves it: a review was given to the change, and anyone
 # with the write role may start this workflow.
 if [ "$STABLE" != true ]; then
-  reviews="$(ask gh api "repos/$REPO/pulls/$PULL_REQUEST/reviews" --paginate \
-    --jq '.[] | select(.state == "APPROVED") | .user.login + " " + .commit_id')"
+  reviews="$(approving_reviews "$PULL_REQUEST")"
   while read -r user commit; do
     if [ -n "$user" ]; then add "$user" "$commit" review; fi
   done <<< "$reviews"

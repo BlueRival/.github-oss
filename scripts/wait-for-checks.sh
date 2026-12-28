@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Waits until the queue may merge a pull request, and writes what came of it to GITHUB_OUTPUT:
 # ready=true, with the outside checks that are missing, or merged=true when it is merged already.
-# It writes nothing, and succeeds, when the pull request was closed or its branch moved. It fails
-# when a required check failed.
+# It writes withdrawn=true when the approval was withdrawn. It writes nothing, and succeeds, when
+# the pull request was closed or its branch moved. It fails when a required check failed.
 #
 # REPO, PULL_REQUEST, AUTHOR and BASE_BRANCH say which pull request. TIP is the commit to merge,
 # and OLD the head before the queue pushed TIP. SINCE is the time this turn began, and OUTSIDE the
 # JSON list of the outside checks. BOT_TOKEN is the token that may reopen the pull request.
+# approval-stands.sh says what it reads.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,6 +49,12 @@ while true; do
       exit 0
       ;;
   esac
+  stands="$(bash "$here/approval-stands.sh")"
+  if [ "$stands" != yes ]; then
+    echo "::notice::Not merged: the approval was withdrawn."
+    echo "withdrawn=true" >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
   # The checks the branch requires are read each time, so a change to the rules
   # counts at once. A required check that has not reported yet is not in the list
   # of checks: it waits.
