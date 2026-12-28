@@ -505,10 +505,10 @@ describe('a release script that reads no repository, run as a command', () => {
 
     assert.deepEqual(ran, {
       status: 1,
-      stdout: '',
-      stderr:
-        '4.1.12 is not on npm yet. Releases are published in order: run the release of ' +
-        'v4.1.12 first, then run this one again.\n',
+      stdout:
+        '::error::The release before this one is not on npm yet: 4.1.12. Releases are published ' +
+        'in order, and the release of v4.1.12 starts this one again when npm shows it.\n',
+      stderr: '',
     });
   });
 
@@ -523,8 +523,7 @@ describe('a release script that reads no repository, run as a command', () => {
     });
 
     assert.equal(ran.status, 1);
-    assert.equal(ran.stdout, '');
-    assert.match(ran.stderr, /JSON/u);
+    assert.match(ran.stdout, /^::error::.*JSON/u);
   });
 
   it('release-order fails, and says why, when PUBLISHED is not a list of versions', () => {
@@ -538,8 +537,10 @@ describe('a release script that reads no repository, run as a command', () => {
     });
 
     assert.equal(ran.status, 1);
-    assert.equal(ran.stdout, '');
-    assert.match(ran.stderr, /^PUBLISHED is not a list of versions:\n /u);
+    assert.match(
+      ran.stdout,
+      /^::error::PUBLISHED is not a list of versions:\n /u,
+    );
   });
 
   it('change-scope prints the scope that BODY declares', () => {

@@ -1,10 +1,10 @@
-// Prints whether to run the failed jobs of a workflow run again: "rerun: <why>" or
-// "stop: <why>". JOBS is a JSON list of the jobs that failed or were cancelled, each with its
+// Prints what to do after a workflow run failed (rerun-rules.mts): "rerun: <why>", "slow: <why>",
+// "order: <why>" or "stop: <why>". JOBS is a JSON list of the jobs that failed or were cancelled, each with its
 // name and the messages of its annotations. ATTEMPT is the number of the attempt that ended.
 
 import { z } from 'zod';
 import { parseWith } from './parse.mts';
-import { rerunDecision } from './rerun-rules.mts';
+import { decide } from './rerun-rules.mts';
 
 const MAX_TEXT = 1000;
 const MAX_JOBS = 256;
@@ -37,8 +37,8 @@ try {
     JSON.parse(input.JOBS),
     'JOBS is not a list of jobs',
   );
-  const decision = rerunDecision(jobs, input.ATTEMPT);
-  console.log(`${decision.rerun ? 'rerun' : 'stop'}: ${decision.reason}`);
+  const decision = decide(jobs, input.ATTEMPT);
+  console.log(`${decision.next}: ${decision.reason}`);
 } catch (caught) {
   if (!(caught instanceof Error)) {
     throw caught;

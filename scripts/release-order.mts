@@ -6,6 +6,7 @@
 
 import { z } from 'zod';
 import { parseWith } from './parse.mts';
+import { NOT_ITS_TURN } from './rerun-rules.mts';
 import { isRelease, unpublishedPredecessor } from './release-rules.mts';
 
 const MAX_VERSION_LENGTH = 100;
@@ -42,14 +43,15 @@ try {
       : unpublishedPredecessor(input.VERSION, tagged, published);
   if (first !== undefined) {
     throw new Error(
-      `${first} is not on npm yet. Releases are published in order: run the release of ` +
-        `v${first} first, then run this one again.`,
+      `${NOT_ITS_TURN}: ${first}. Releases are published in order, and the release of ` +
+        `v${first} starts this one again when npm shows it.`,
     );
   }
 } catch (caught) {
   if (!(caught instanceof Error)) {
     throw caught;
   }
-  console.error(caught.message);
+  // An annotation, which rerun-rules.mts reads.
+  console.log(`::error::${caught.message}`);
   process.exitCode = 1;
 }

@@ -2,7 +2,8 @@ name: Care
 
 # What happens after a run failed. When GitHub found no machine for a job, that says nothing
 # about the code, so the failed jobs run again. A run cannot start itself again while it runs:
-# it asks for a second run, which waits for the first one to end. Any other failure outside a
+# it asks for a second run, which waits for the first one to end. The same goes for a release that
+# npm is slow to show, and one issue says so until npm has every release. Any other failure outside a
 # pull request becomes an issue, because nobody watches those runs. A failed turn of the queue
 # shows on its pull request.
 on:
@@ -52,11 +53,14 @@ jobs:
           export JOBS
           decision="$(node "$TOOLS/rerun.mts")"
           echo "$decision"
-          echo "do=${decision%%:*}" >> "$GITHUB_OUTPUT"
+          {
+            echo "do=${decision%%:*}"
+            echo "why=${decision#*: }"
+          } >> "$GITHUB_OUTPUT"
       # The token of a fork's pull request may not ask. Its next push runs everything again.
       - name: Ask for a second run
         if: >-
-          steps.decide.outputs.do == 'rerun' && (github.event_name != 'pull_request' ||
+          (steps.decide.outputs.do == 'rerun' || steps.decide.outputs.do == 'slow') && (github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository)
         env:
           CALLER: ${{ github.workflow_ref }}
@@ -65,20 +69,22 @@ jobs:
         run: |
           file="${CALLER%%@*}"
           gh workflow run "${file##*/}" --repo "$REPO" --ref "$BRANCH" -f "retry=$RUN"
+      - name: Say that npm is behind
+        if: steps.decide.outputs.do == 'slow' || steps.decide.outputs.do == 'order'
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          WHY: ${{ steps.decide.outputs.why }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: bash "$TOOLS/report-behind.sh"
       - name: Open an issue, or add to the one that is open
         if: >-
           steps.decide.outputs.do == 'stop' && (github.event_name == 'push' ||
           github.event_name == 'schedule' || github.event.inputs.tag != '')
         env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+          WHY: ${{ steps.decide.outputs.why }}
           WHAT: ${{ github.event_name == 'schedule' && 'scheduled run' || (github.ref_type == 'tag' || github.event.inputs.tag != '') && 'release' || 'run on a release branch' }}
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="The $WHAT failed"
-          text="$URL"
-          issue="$(TITLE="$title" gh issue list --repo "$REPO" --state open --limit 200 --json number,title \
-            --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')"
-          if [ -n "$issue" ]; then
-            gh issue comment "$issue" --repo "$REPO" --body "$text"
-          else
-            gh issue create --repo "$REPO" --title "$title" --body "$text"
-          fi
+          bash "$TOOLS/report.sh" "The $WHAT failed" "$WHY: $URL"
