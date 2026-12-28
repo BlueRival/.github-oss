@@ -18,7 +18,7 @@ case "$*" in
     if [ ! -e asked ] || [ -e silent ]; then touch asked; echo 'unexpected end of JSON input' >&2; exit 1; fi
     echo admin ;;
   *collaborators/*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
-  *issues/7/events*) printf 'bob\\nalice\\n' ;;
+  *issues/7/events*) printf 'labeled bob\\nunlabeled bob\\nlabeled alice\\n' ;;
   *pulls/7/reviews*) echo 'carol head' ;;
 esac
 `;
@@ -69,7 +69,7 @@ describe('approved-by.sh', () => {
   it('names the owner who added the label, also when an answer gets lost', () => {
     expect(approvedBy(['release'])).toStrictEqual({
       status: 0,
-      stdout: 'alice\n',
+      stdout: 'label alice\n',
     });
   });
 

@@ -90,7 +90,7 @@ The message holds `program`, the name of the repository that was released, and `
 - **Internal developers and the public** open pull requests and approve nothing. On a public repository, internal developers get the triage role, through a team. It tells the queue that a pull request from their fork is internal work, which a release manager may approve.
 - **The release of 1.0.0** is an owner's decision, so only an owner approves it.
 
-An approval is an approving review of the head commit, or the label `release`. The label does not count on a pull request from a fork. After another push, approve again.
+An approval is an approving review of the head commit, or the label `release`. The label does not count on a pull request from a fork. After another push, approve again. To withdraw an approval before the merge, take the label off or dismiss the review: the queue then leaves the pull request unmerged.
 
 Nobody bypasses a test, in any role. Only an owner approves an exception, case by case. The release tests that a merge starts are never bypassed, unless a release is stuck or in a circular dependency and an owner approves that one case.
 

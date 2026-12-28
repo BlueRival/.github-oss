@@ -204,7 +204,7 @@ describe('a release script that reads no repository, run as a command', () => {
       },
     });
 
-    assert.deepEqual(ran, { status: 0, stdout: 'ada\n', stderr: '' });
+    assert.deepEqual(ran, { status: 0, stdout: 'review ada\n', stderr: '' });
   });
 
   it('admission prints nothing when only the write role approved', () => {
@@ -247,7 +247,7 @@ describe('a release script that reads no repository, run as a command', () => {
       },
     });
 
-    assert.deepEqual(ran, { status: 0, stdout: `${bot}\n`, stderr: '' });
+    assert.deepEqual(ran, { status: 0, stdout: `label ${bot}\n`, stderr: '' });
   });
 
   it('admission fails, and says why, when APPROVALS is not a list of approvals', () => {

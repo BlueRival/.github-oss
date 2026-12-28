@@ -1,12 +1,47 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
-import { admittedBy, forReleaseManagers } from '../scripts/admission-rules.mts';
+import {
+  type Approval,
+  type Asked,
+  approvalsThatCount,
+  forReleaseManagers,
+} from '../scripts/admission-rules.mts';
 
 const HEAD = 'a'.repeat(40);
 const OLDER = 'b'.repeat(40);
 const BOT = 'bluerival-release-bot[bot]';
 
-describe('admittedBy', () => {
+// Who gave the first approval that counts.
+function admittedBy(
+  approvals: readonly Approval[],
+  asked: Asked,
+): string | undefined {
+  return approvalsThatCount(approvals, asked)[0]?.login;
+}
+
+describe('approvalsThatCount', () => {
+  // The pull request stays in the queue while one of them stands.
+  it('gives every approval that counts', () => {
+    const label = { login: 'ada', role: 'admin', commit: HEAD, by: 'label' };
+    const review = {
+      login: 'max',
+      role: 'maintain',
+      commit: HEAD,
+      by: 'review',
+    };
+    const other = { login: 'wes', role: 'write', commit: HEAD, by: 'review' };
+
+    assert.deepEqual(
+      approvalsThatCount([label, other, review] as Approval[], {
+        head: HEAD,
+        bot: BOT,
+        fork: false,
+        releaseManagers: true,
+      }),
+      [label, review],
+    );
+  });
+
   it('admits an approval by an admin of the head commit', () => {
     assert.equal(
       admittedBy(
