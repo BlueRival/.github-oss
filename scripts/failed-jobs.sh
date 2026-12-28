@@ -21,7 +21,7 @@ jobs='[]'
 while IFS=$'\t' read -r name url; do
   [ -n "$name" ] || continue
   annotations="$(ask gh api "${url#https://api.github.com/}/annotations" --paginate \
-    --jq '.[].message // "" | .[0:100] | @json' | jq -sc 'unique | sort_by(startswith($lost) | not) | .[0:10]' --arg lost "$lost")"
+    --jq '.[].message // "" | .[0:300] | @json' | jq -sc 'unique | sort_by(startswith($lost) | not) | .[0:10]' --arg lost "$lost")"
   jobs="$(jq -c --arg name "$name" --argjson annotations "$annotations" \
     '. + [{name: $name, annotations: $annotations}]' <<< "$jobs")"
 done <<< "$failed"

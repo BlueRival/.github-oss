@@ -343,17 +343,10 @@ jobs:
           MISSING: ${{ steps.wait.outputs.missing }}
           TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
-          source "$TOOLS/github.sh"
           title="Read the late result of $MISSING"
           text="#$PULL_REQUEST was merged without $MISSING: every other required check passed, and the status page of the company says its service is down. Once the service works again, read its result for the code of this pull request, and fix what it finds in a new pull request."
           gh pr comment "$PULL_REQUEST" --repo "$REPO" --body "$text"
-          issue="$(TITLE="$title" ask gh issue list --repo "$REPO" --state open --limit 200 --json number,title \
-            --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')"
-          if [ -n "$issue" ]; then
-            gh issue comment "$issue" --repo "$REPO" --body "$text"
-          else
-            gh issue create --repo "$REPO" --title "$title" --body "$text"
-          fi
+          bash "$TOOLS/report.sh" "$title" "$text"
       # The fork's pull request is done: its commits were merged through the queue's own.
       - name: Close the fork's pull request
         if: (steps.wait.outputs.merged == 'true' || steps.merge.outputs.merged == 'true') && steps.pr.outputs.fork == 'true'

@@ -1,5 +1,10 @@
 # Change log
 
+## 0.0.13 - 2026-12-28
+
+- A release that npm is slow to show runs again by itself, and starts the releases that waited for it.
+- One issue says which release npm is behind on and why, and is closed when npm has every release.
+
 ## 0.0.12 - 2026-12-28
 
 - Check fails when the README in a package for npm is over 50,000 bytes.

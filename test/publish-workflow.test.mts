@@ -20,7 +20,7 @@ describe('publish.yml', () => {
   // GitHub skips a job when any job before it was skipped, also one it does not name, unless its
   // condition says otherwise. The job "checksums" is skipped in most projects, so a job after it
   // without its own condition would never publish, and nothing would fail.
-  it.each(['ready', 'npm', 'time', 'sign', 'github', 'tell'])(
+  it.each(['ready', 'npm', 'next', 'time', 'sign', 'github', 'tell'])(
     'runs %s although a job before it was skipped',
     id => {
       expect(JOBS.get(id)).toMatch(
@@ -36,6 +36,12 @@ describe('publish.yml', () => {
       JOBS.get('npm') ?? '',
     );
     expect(Number(limit?.groups?.['minutes'])).toBeGreaterThanOrEqual(120);
+  });
+
+  // rerun-rules.mts knows these two jobs by their names.
+  it('keeps the names that the decision to run again reads', () => {
+    expect(JOBS.get('source')).toContain('    name: The tag is a merge\n');
+    expect(JOBS.get('npm')).toContain('    name: Publish to npm\n');
   });
 
   const holdersOf = (secret: string): readonly string[] =>

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NPM_SLOW } from '../scripts/rerun-rules.mts';
 
 const SCRIPT = fileURLToPath(
   new URL('../scripts/publish-npm.sh', import.meta.url),
@@ -23,11 +24,13 @@ case "$1" in
   view)
     key="$(printf %s "$2" | tr -c 'a-z0-9.' _)"
     [ -e "shown_$key" ] && exit 0
+    [ -e slow ] && exit 1
     [ -e "sent_$key" ] && mv "sent_$key" "shown_$key"
     exit 1 ;;
   publish)
     id="$(tar -xzOf "\${@: -1}" package/package.json | jq -r '.name + "@" + .version')"
     grep -qx "$id" refused && exit 1
+    grep -q "^$id " published && exit 1
     echo "$id $4" >> published
     touch "sent_$(printf %s "$id" | tr -c 'a-z0-9.' _)" ;;
 esac
@@ -67,7 +70,14 @@ describe('publish-npm.sh', () => {
   function run(main = '@demo/server') {
     const { status, stdout } = spawnSync(
       'bash',
-      [SCRIPT, join(folder, 'files'), main, '1.2.3', 'latest'],
+      [
+        SCRIPT,
+        join(folder, 'files'),
+        main,
+        '1.2.3',
+        'latest',
+        join(folder, 'uploads'),
+      ],
       {
         encoding: 'utf8',
         env: { PATH: `${folder}:${process.env['PATH'] ?? ''}`, WAIT: '0' },
@@ -112,6 +122,24 @@ describe('publish-npm.sh', () => {
       '@demo/server@1.2.3 latest',
       'a-demo@1.2.3 latest',
     ]);
+  });
+
+  // The job once ran until GitHub cancelled it, and nothing started it again.
+  it('gives up while npm is slow, and only waits when it runs again', () => {
+    pack('@demo/server');
+    writeFileSync(join(folder, 'slow'), '');
+    const first = run();
+
+    expect(first.status).toBe(1);
+    expect(first.stdout).toContain(`::error::${NPM_SLOW}@demo/server@1.2.3 `);
+
+    rmSync(join(folder, 'slow'));
+    expect(run()).toStrictEqual({
+      status: 0,
+      stdout:
+        '@demo/server@1.2.3 was uploaded before.\nnpm shows @demo/server@1.2.3.\n',
+      published: ['@demo/server@1.2.3 latest'],
+    });
   });
 
   it('publishes nothing when a package has another version', () => {
