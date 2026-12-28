@@ -4,11 +4,13 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/github.sh
+source "$here/github.sh"
 runs="$(jq -r '[.[] | select(.bucket == "fail") | .link |
   capture("/actions/runs/(?<run>[0-9]+)").run] | unique[]' <<< "${CHECKS:?}")"
 [ -n "$runs" ] || exit 1
 for run in $runs; do
-  attempt="$(gh api "repos/${REPO:?}/actions/runs/$run" --jq .run_attempt)"
+  attempt="$(ask gh api "repos/${REPO:?}/actions/runs/$run" --jq .run_attempt)"
   jobs="$(bash "$here/failed-jobs.sh" "$run" "$attempt")"
   decision="$(JOBS="$jobs" ATTEMPT="$attempt" node "$here/rerun.mts")"
   echo "Run $run: $decision"
