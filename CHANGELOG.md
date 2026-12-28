@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.12 - 2026-12-28
+
+- Check fails when the README in a package for npm is over 50,000 bytes.
+
 ## 0.0.11 - 2026-12-28
 
 - Taking the label `release` off, or dismissing the approving review, keeps a waiting pull request from being merged.

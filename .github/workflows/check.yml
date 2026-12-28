@@ -20,6 +20,7 @@ jobs:
       coverage: ${{ steps.read.outputs.coverage }}
       build: ${{ steps.read.outputs.build }}
       files: ${{ steps.read.outputs.files }}
+      publish: ${{ steps.read.outputs.publish }}
       packages: ${{ steps.read.outputs.packages }}
       real: ${{ steps.read.outputs.real }}
       left_out: ${{ steps.read.outputs.left_out }}
@@ -186,6 +187,19 @@ jobs:
           if-no-files-found: error
           # As long as GitHub lets a run be started again.
           retention-days: 30
+      - if: contains(fromJSON(needs.plan.outputs.publish), 'npm')
+        uses: $/.github/actions/tools
+        id: tools
+      - if: contains(fromJSON(needs.plan.outputs.publish), 'npm')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/built
+      - name: The README fits on the page of the package on npm
+        if: contains(fromJSON(needs.plan.outputs.publish), 'npm')
+        env:
+          TOOLS: ${{ steps.tools.outputs.scripts }}
+        run: bash "$TOOLS/readme-length.sh" "$RUNNER_TEMP/built"
 
   # For a project that makes packages for operating systems. The keys are made here and end with
   # the job, and the code is the one that signs a release.
