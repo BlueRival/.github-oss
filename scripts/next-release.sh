@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# After a release is on npm: starts the release after it again, when that one stopped because it
+# After npm accepted a release: starts the release after it again, when that one stopped because it
 # came before its turn. When npm has every version, closes the issue that says it is behind.
 #
 # REPO, PACKAGE and TAG name the release. WORKFLOW is the file name of the workflow that releases,
@@ -12,9 +12,11 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/github.sh
 source "$here/github.sh"
 
+export REPO WORKFLOW
 TAGS="$(ask gh api "repos/$REPO/git/matching-refs/tags/v" --paginate --jq '.[].ref | ltrimstr("refs/tags/")')"
-PUBLISHED="$(npm view "$PACKAGE" versions --json --prefer-online)"
-export TAGS PUBLISHED
+export TAGS
+PUBLISHED="$(bash "$here/published.sh" "$PACKAGE")"
+export PUBLISHED
 next="$(VERSION="${tag_published#v}" node "$here/next-release.mts")"
 case "$next" in
   "start: "*)

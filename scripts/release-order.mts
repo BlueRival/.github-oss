@@ -1,7 +1,7 @@
-// Fails when the version just below this release has a tag but is not on npm yet, so that
+// Fails when the version just below this release has a tag but npm has not accepted it yet, so that
 // releases are published in the order of their versions and npm's latest tag only moves up.
 // VERSION is the version of this release, TAGS the version tags of the repository, one per
-// line, and PUBLISHED the versions on npm, as `npm view <package> versions --json` prints them.
+// line, and PUBLISHED the published versions, as published.sh prints them.
 // Before the first release there is no order to keep: a version that only reserves the name is no release.
 
 import { z } from 'zod';
@@ -44,7 +44,7 @@ try {
   if (first !== undefined) {
     throw new Error(
       `${NOT_ITS_TURN}: ${first}. Releases are published in order, and the release of ` +
-        `v${first} starts this one again when npm shows it.`,
+        `v${first} starts this one again when npm has accepted it.`,
     );
   }
 } catch (caught) {

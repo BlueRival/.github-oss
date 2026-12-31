@@ -87,12 +87,13 @@ describe('publish-npm.sh', () => {
     return { status, stdout, published: published.split('\n').slice(0, -1) };
   }
 
-  it('publishes the one package of a project, and waits until npm shows it', () => {
+  it('publishes the one package of a project, and does not wait until npm shows it', () => {
     pack('@demo/server');
+    writeFileSync(join(folder, 'slow'), '');
 
     expect(run()).toStrictEqual({
       status: 0,
-      stdout: 'npm shows @demo/server@1.2.3.\n',
+      stdout: 'npm accepted @demo/server@1.2.3.\n',
       published: ['@demo/server@1.2.3 latest'],
     });
   });
@@ -103,7 +104,8 @@ describe('publish-npm.sh', () => {
 
     expect(run()).toStrictEqual({
       status: 0,
-      stdout: 'npm shows @demo/server@1.2.3.\nnpm shows a-demo@1.2.3.\n',
+      stdout:
+        'npm accepted @demo/server@1.2.3.\nnpm shows @demo/server@1.2.3.\nnpm accepted a-demo@1.2.3.\n',
       published: ['@demo/server@1.2.3 latest', 'a-demo@1.2.3 latest'],
     });
   });
@@ -125,7 +127,8 @@ describe('publish-npm.sh', () => {
   });
 
   // The job once ran until GitHub cancelled it, and nothing started it again.
-  it('gives up while npm is slow, and only waits when it runs again', () => {
+  it('gives up between two packages while npm is slow, and only waits when it runs again', () => {
+    pack('a-demo');
     pack('@demo/server');
     writeFileSync(join(folder, 'slow'), '');
     const first = run();
@@ -137,8 +140,8 @@ describe('publish-npm.sh', () => {
     expect(run()).toStrictEqual({
       status: 0,
       stdout:
-        '@demo/server@1.2.3 was uploaded before.\nnpm shows @demo/server@1.2.3.\n',
-      published: ['@demo/server@1.2.3 latest'],
+        '@demo/server@1.2.3 was uploaded before.\nnpm shows @demo/server@1.2.3.\nnpm accepted a-demo@1.2.3.\n',
+      published: ['@demo/server@1.2.3 latest', 'a-demo@1.2.3 latest'],
     });
   });
 

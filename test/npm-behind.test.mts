@@ -19,18 +19,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url));
 const VERSIONS = ['0.4.19', '0.4.20', '0.4.21'];
 
-// A mock of npm. Every look is 15 seconds after the one before it. It shows 0.4.19 as many looks
-// after the upload as the file "slow" says, and any other version at once.
+// A mock of npm. It accepts every version once, and shows only 0.4.18: it is slow for hours.
 const NPM = `#!/bin/bash
 cd "$(dirname "$0")"
-shown() {
-  while read -r version; do
-    if [ "$version" != 0.4.19 ] || [ "$(wc -l < looks)" -ge "$(cat slow)" ]; then echo "$version"; fi
-  done < uploaded
-}
 case "$1 $3" in
-  "view versions") (echo 0.4.18; shown) | jq -Rsc 'split("\\n") | map(select(. != ""))' ;;
-  "view version") echo look >> looks; shown | grep -Fxq "\${2#demo@}" ;;
+  "view versions") echo '"0.4.18"' ;;
+  "view version") echo look >> looks; exit 1 ;;
   publish*)
     version="$(tar -xzOf "\${@: -1}" package/package.json | jq -r .version)"
     if grep -Fxq "$version" uploaded; then exit 1; fi
@@ -43,6 +37,7 @@ esac
 const GH = `#!/bin/bash
 cd "$(dirname "$0")"
 case "$*" in
+  *"Publish to npm"*) url="\${2#*runs/}"; if grep -Fxq "0.4.\${url%/jobs}" uploaded; then echo success; else echo failure; fi ;;
   *matching-refs*) printf 'v0.4.18\\nv0.4.19\\nv0.4.20\\nv0.4.21\\n' ;;
   *runs?branch=v0.4.*) url="$2"; run="\${url#*branch=v0.4.}"; echo "\${run%%&*}" ;;
   *actions/runs/*/jobs*) url="\${2#*runs/}"; if grep -Fxq "\${url%/jobs}" failed; then echo Release; fi ;;
@@ -113,10 +108,15 @@ describe('releases while npm is slow', () => {
 
   // The jobs of publish.yml that matter here, up to the one that fails.
   function release(version: string): { job: string; ran: Ran } {
+    const tags = ['0.4.18', ...VERSIONS].map(each => `v${each}`).join('\n');
+    const published = run('bash', [`${SCRIPTS}published.sh`, 'demo'], {
+      TAGS: tags,
+      WORKFLOW: 'release.yml',
+    });
     const order = run('node', [`${SCRIPTS}release-order.mts`], {
       VERSION: version,
-      TAGS: ['0.4.18', ...VERSIONS].map(each => `v${each}`).join('\n'),
-      PUBLISHED: run('npm', ['view', 'demo', 'versions', '--json']).stdout,
+      TAGS: tags,
+      PUBLISHED: published.stdout,
     });
     if (order.status !== 0) {
       return { job: 'The tag is a merge', ran: order };
@@ -189,24 +189,27 @@ describe('releases while npm is slow', () => {
     return turns;
   }
 
-  // 60 minutes are 240 looks.
-  it('waits for a version that npm shows after 60 minutes', () => {
-    writeFileSync(join(folder, 'slow'), '240');
-
+  it('publishes every version at once while npm shows none of them', () => {
     expect(workThrough(VERSIONS)).toStrictEqual(VERSIONS);
     expect(read('uploaded')).toStrictEqual(VERSIONS);
     expect(read('issues')).toStrictEqual([]);
+    // One look at npm for each version, before its upload, and none after it.
+    expect(read('looks')).toHaveLength(VERSIONS.length);
   });
 
-  // 2 hours are 480 looks, more than one try waits for.
-  it('publishes every version in order when npm takes 2 hours, with nobody starting a run', () => {
-    writeFileSync(join(folder, 'slow'), '480');
-
-    expect(workThrough(VERSIONS)).toStrictEqual([...VERSIONS, ...VERSIONS]);
+  // GitHub does not promise the order of the line.
+  it('publishes in order when a release comes before its turn, with nobody starting a run', () => {
+    expect(workThrough(['0.4.20', '0.4.19', '0.4.21'])).toStrictEqual([
+      '0.4.20',
+      '0.4.19',
+      '0.4.21',
+      '0.4.20',
+      '0.4.21',
+    ]);
     expect(read('uploaded')).toStrictEqual(VERSIONS);
     expect(read('issues')).toStrictEqual(['create', 'close']);
     expect(read('issue')[0]).toMatch(
-      /^The release v0\.4\.19 stopped first: npm does not show demo@0\.4\.19 /u,
+      /^The release v0\.4\.20 stopped first: The release before this one is not on npm yet: 0\.4\.19/u,
     );
   });
 });

@@ -507,7 +507,7 @@ describe('a release script that reads no repository, run as a command', () => {
       status: 1,
       stdout:
         '::error::The release before this one is not on npm yet: 4.1.12. Releases are published ' +
-        'in order, and the release of v4.1.12 starts this one again when npm shows it.\n',
+        'in order, and the release of v4.1.12 starts this one again when npm has accepted it.\n',
       stderr: '',
     });
   });
