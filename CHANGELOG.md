@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.14 - 2026-12-31
+
+- A release goes on as soon as npm has accepted the package, and so does the release after it.
+
 ## 0.0.13 - 2026-12-28
 
 - A release that npm is slow to show runs again by itself, and starts the releases that waited for it.
