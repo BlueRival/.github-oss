@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.15 - 2026-12-31
+
+- Fixed: the job "Release time" no longer fails when npm does not show the new version yet.
+
 ## 0.0.14 - 2026-12-31
 
 - A release goes on as soon as npm has accepted the package, and so does the release after it.
