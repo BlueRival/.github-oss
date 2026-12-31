@@ -30,8 +30,8 @@ describe('publish.yml', () => {
   );
 
   // npm took 56 minutes to show a version on 2026-12-27. The job was cancelled at 30, and every
-  // release after it stopped. While the job waits, the next release waits in line.
-  it('waits up to 2 hours for npm to show a version', () => {
+  // release after it stopped. A project with two packages still waits between them.
+  it('waits up to 2 hours for npm to show the first of two packages', () => {
     const limit = /^ {4}timeout-minutes: (?<minutes>\d+)$/mu.exec(
       JOBS.get('npm') ?? '',
     );

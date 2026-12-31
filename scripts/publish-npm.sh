@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Publishes the npm packages of a release, the main one first. The others may depend on it, and
 # npm does not show uploads in their order, so each is published only once npm shows the one
-# before it: nobody can install a package whose dependency is missing. Ends once npm shows them
-# all, because the next release needs this one. What npm shows already is left out, so a release
-# that stopped halfway can run again. Publishes nothing when a file is not what it should be.
+# before it: nobody can install a package whose dependency is missing. Ends once npm has accepted
+# the last one: nothing after that needs npm to show it. What npm shows already is left out, so a
+# release that stopped halfway can run again. Publishes nothing when a file is not what it should be.
 #
-# npm can take an hour to show a version. After 90 minutes in all, this gives up, and Care runs the
-# release again. The file of uploads names each package that was uploaded, also by an earlier try,
+# npm can take an hour to show a version. After 90 minutes between two packages, this gives up, and
+# Care runs the release again. The file of uploads names each package that was uploaded, also by an earlier try,
 # because npm refuses the same version twice, whether it shows it or not.
 #
 #   publish-npm.sh <folder of the .tgz files> <main package> <version> <npm tag> <file of uploads>
@@ -44,6 +44,7 @@ if [ -z "$first" ]; then
   exit 1
 fi
 
+# Uploads a package, unless npm has it.
 publish() {
   if shown "$1"; then
     echo "$1@$version is on npm already."
@@ -54,7 +55,12 @@ publish() {
   else
     npm publish --ignore-scripts --tag "$tag" "$2"
     echo "$1@$version" >> "$uploads"
+    echo "npm accepted $1@$version."
   fi
+}
+
+# Waits until npm shows a package.
+wait_for() {
   until shown "$1"; do
     looks=$((looks - 1))
     if [ "$looks" -le 0 ]; then
@@ -68,6 +74,9 @@ publish() {
 }
 
 publish "$main" "$first"
+before="$main"
 for index in "${!names[@]}"; do
+  wait_for "$before"
+  before="${names[$index]}"
   publish "${names[$index]}" "${files[$index]}"
 done
