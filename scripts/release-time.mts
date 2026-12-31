@@ -1,7 +1,7 @@
 // Writes how long a release took, from the merge of its pull request to its version on npm, into
 // the summary of the run, and a warning or a notice with the limit MINUTES, from
-// .github/pipeline.json. MERGED is the time of the merge commit, and PUBLISHED the time npm
-// gives for the version. See ratchet.mts.
+// .github/pipeline.json. MERGED is the time of the merge commit, and PUBLISHED the time at
+// which npm accepted the package. See ratchet.mts.
 
 import { appendFileSync } from 'node:fs';
 import { z } from 'zod';

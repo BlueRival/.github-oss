@@ -38,6 +38,17 @@ describe('publish.yml', () => {
     expect(Number(limit?.groups?.['minutes'])).toBeGreaterThanOrEqual(120);
   });
 
+  // npm shows a version minutes after it accepted the package, and nothing waits for that.
+  it('measures a release with the time at which npm accepted it', () => {
+    expect(JOBS.get('npm')).toContain(
+      '      accepted: ${{ steps.publish.outputs.accepted }}\n',
+    );
+    expect(JOBS.get('time')).toContain(
+      'PUBLISHED: ${{ needs.npm.outputs.accepted }}\n',
+    );
+    expect(JOBS.get('time')).not.toContain('npm view');
+  });
+
   // rerun-rules.mts knows these two jobs by their names.
   it('keeps the names that the decision to run again reads', () => {
     expect(JOBS.get('source')).toContain('    name: The tag is a merge\n');

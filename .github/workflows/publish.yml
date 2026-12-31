@@ -388,6 +388,8 @@ jobs:
     timeout-minutes: 120
     permissions:
       id-token: write # proves to npm which workflow is publishing
+    outputs:
+      accepted: ${{ steps.publish.outputs.accepted }}
     steps:
       - uses: $/.github/actions/tools
         id: tools
@@ -407,6 +409,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/uploads
       - name: Publish
+        id: publish
         env:
           NPM_TAG: ${{ needs.source.outputs.npm_tag }}
           PACKAGE: ${{ needs.source.outputs.package }}
@@ -415,6 +418,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/uploads"
           "$TOOLS/publish-npm.sh" "$RUNNER_TEMP/package" "$PACKAGE" "${TAG#v}" "$NPM_TAG" "$RUNNER_TEMP/uploads/uploads"
+          echo "accepted=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -595,13 +599,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
-          PACKAGE: ${{ needs.source.outputs.package }}
+          PUBLISHED: ${{ needs.npm.outputs.accepted }}
           MINUTES: ${{ needs.source.outputs.minutes }}
           TOOLS: ${{ steps.tools.outputs.scripts }}
         run: |
           MERGED="$(gh api "repos/$REPO/commits/$TAG" --jq .commit.committer.date)"
-          PUBLISHED="$(npm view "$PACKAGE" time --json --prefer-online | jq -er --arg v "${TAG#v}" '.[$v]')"
-          export MERGED PUBLISHED
+          export MERGED
           node "$TOOLS/release-time.mts"
 
   github:
