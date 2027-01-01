@@ -1,5 +1,9 @@
 # Change log
 
+## 0.0.16 - 2027-01-01
+
+- SECURITY.md says that version 0 is strictly for non-production use, and that all our software is used at your own risk and has no warranty.
+
 ## 0.0.15 - 2026-12-31
 
 - Fixed: the job "Release time" no longer fails when npm does not show the new version yet.
